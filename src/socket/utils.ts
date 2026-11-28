@@ -34,7 +34,12 @@ export function looksLikeUuid(value: string): boolean {
 /** Slack sends message text as mrkdwn: links as `<url|label>` and `& < >` as entities. */
 export function decodeSlackText(text: string): string {
   return text
-    .replace(/<((?:https?|mailto):[^<>|]*)(?:\|([^<>]*))?>/g, (_match, url: string, label?: string) => label ?? url)
+    .replace(/<((?:https?|mailto):[^<>|]*)(?:\|([^<>]*))?>/g, (_match, url: string, label?: string) => {
+      if (!label) return url;
+      // Slack's own auto-links label a URL with itself, less the scheme.
+      return url === label || url.replace(/^(?:https?:\/\/|mailto:)/, "") === label ? label : `${label} (${url})`;
+    })
+    .replace(/<(?:#[A-Z0-9]+\|([^<>]+)|!subteam\^[A-Z0-9]+\|([^<>]+))>/g, (_match, channel?: string, group?: string) => (channel ? `#${channel}` : group ?? ""))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");

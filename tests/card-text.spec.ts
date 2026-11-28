@@ -16,7 +16,7 @@ import type { NormalizedNotification, SlackNotificationsConfig } from "../src/ty
 
 const config: SlackNotificationsConfig = { slackBotTokenRef: "ref", defaultChannelId: "C123", paperclipBaseUrl: "http://127.0.0.1:3100" };
 
-const SAMPLE = "<!channel> <@U1> <https://evil.test|safe> a&b \u001b[31m\u0007\u202e";
+const SAMPLE = "<!channel> <@U1> <https://example.test|safe> a&b \u001b[31m\u0007\u202e";
 
 /** Every string Slack would parse as markup: mrkdwn objects and the top-level fallback. */
 function markup(value: unknown, found: string[] = []): string[] {
@@ -147,7 +147,11 @@ describe("API text on cards", () => {
 
   it("links a URL whole or not at all", () => {
     expect(escapeMrkdwn("(see https://x.test/Foo_(bar)).")).toBe("(see <https://x.test/Foo_(bar)>).");
-    expect(escapeMrkdwn("https://x.test/O'Brien?q=\"a\"&b=1")).toBe("<https://x.test/O'Brien?q=\"a\"&amp;b=1>");
+    expect(escapeMrkdwn("https://x.test/O'Brien?q=a&b=1")).toBe("<https://x.test/O'Brien?q=a&amp;b=1>");
+    expect(escapeMrkdwn('{"url":"https://x.test/a","status":404}')).toBe('{"url":"<https://x.test/a>","status":404}');
+    expect(escapeMrkdwn("href='https://x.test/a'/")).toBe("href='<https://x.test/a>'/");
+    expect(escapeMrkdwn("invite https://x.test/i/AbC9_ now")).toBe("invite <https://x.test/i/AbC9_> now");
+    expect(escapeMrkdwn("*Source: https://x.test/a*.")).toBe("*Source: <https://x.test/a>*.");
     expect(escapeMrkdwn("_https://x.test/a_")).toBe("_<https://x.test/a>_");
     expect(escapeMrkdwn("https://x.test/a|b")).toBe("https://x.test/a|b");
     expect(escapeMrkdwn("run `curl https://x.test/<a>` now")).toBe("run `curl https://x.test/&lt;a&gt;` now");
@@ -155,7 +159,7 @@ describe("API text on cards", () => {
   });
 
   it("removes only terminal sequences", () => {
-    expect(cleanText("^[A-Za-z]+$ ^[^@]+")).toBe("^[A-Za-z]+$ ^[^@]+");
+    expect(cleanText("^[A-Za-z]+$ ^[^@]+ ^[[a-z]+$")).toBe("^[A-Za-z]+$ ^[^@]+ ^[[a-z]+$");
     expect(cleanText("\u001b]8;;https://x.test\u0007link\u001b]8;;\u0007")).toBe("link");
     expect(safeLine("a\rb", 20)).toBe("a b");
   });
@@ -174,5 +178,6 @@ describe("API text on cards", () => {
 
   it("decodes inbound mention text", () => {
     expect(decodeSlackText("create STOA a &amp;lt; &lt;b&gt; <https://x.test|x.test> <http://y.test>")).toBe("create STOA a &lt; <b> x.test http://y.test");
+    expect(decodeSlackText("<https://x.test/pr/1|this PR> <#C1|general> <!subteam^S1|@ops>")).toBe("this PR (https://x.test/pr/1) #general @ops");
   });
 });

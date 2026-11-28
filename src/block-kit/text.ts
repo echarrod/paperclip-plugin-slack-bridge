@@ -3,13 +3,14 @@
 import { truncateText } from "./limits.js";
 
 // OSC and CSI sequences after a real ESC, and the literal "^[[...m" form found in CI logs.
-const ANSI = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])|\^\[\[[0-9;?]*[A-Za-z]/g;
+const ANSI = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])|\^\[\[[0-9;?]*[mK]/g;
 // C0/C1 controls except tab and newline, plus bidirectional overrides and isolates.
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 // Split with a capture group, so odd-numbered parts are code spans.
 const CODE = /(```[\s\S]*?```|`[^`\n]*`)/;
-const URL = /https?:\/\/[^\s<>`]+/g;
-const TRAILING = ".,;:!?*_~'\"";
+const URL = /https?:\/\/[^\s<>`"]+/g;
+const TRAILING = ".,;:!?";
+const EMPHASIS = ["*", "_", "~"];
 
 export function cleanText(value: unknown): string {
   return String(value ?? "").replace(ANSI, "").replace(/\r\n?/g, "\n").replace(CONTROL, "");
@@ -19,15 +20,21 @@ function escapeEntities(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** Length of the URL once sentence punctuation and unmatched closing brackets are left off. */
-function urlLength(url: string): number {
+/** Characters that close emphasis opened earlier on the same line, so they are not part of the URL. */
+function closers(before: string): string {
+  const line = before.slice(before.lastIndexOf("\n") + 1);
+  return EMPHASIS.filter((mark) => new RegExp(`(?:^|[\\s(])[*_~]*\\${mark}[*_~]*(?:\\S|$)`).test(line)).join("");
+}
+
+/** Length of the URL once sentence punctuation, closing emphasis and unmatched brackets are left off. */
+function urlLength(url: string, trailing: string): number {
   const count = (char: string) => url.split(char).length - 1;
   const spare: Record<string, number> = { ")": count(")") - count("("), "]": count("]") - count("[") };
   let end = url.length;
   while (end > 0) {
     const last = url[end - 1];
     if ((spare[last] ?? 0) > 0) spare[last] -= 1;
-    else if (!TRAILING.includes(last)) break;
+    else if (!trailing.includes(last)) break;
     end -= 1;
   }
   return end;
@@ -37,7 +44,10 @@ function linkUrls(text: string): string {
   let out = "";
   let done = 0;
   for (const match of text.matchAll(URL)) {
-    const url = match[0].slice(0, urlLength(match[0]));
+    const before = text.slice(0, match.index);
+    // A URL opened by a single quote ends at the closing one.
+    const found = before.endsWith("'") ? match[0].split("'")[0] : match[0];
+    const url = found.slice(0, urlLength(found, TRAILING + closers(before)));
     // One cut short by an ellipsis, or holding the link label separator, stays as plain text.
     if (/[|…]/.test(url) || url.endsWith("//")) continue;
     out += `${escapeEntities(text.slice(done, match.index))}<${escapeEntities(url)}>`;
