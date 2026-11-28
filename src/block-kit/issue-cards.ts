@@ -2,7 +2,7 @@ import { ACTION_IDS } from "../constants.js";
 import type { NormalizedNotification, SlackMessage, SuggestedTaskDraft } from "../types.js";
 import { actionBlock, button, checkboxes, contextFooter, fieldsBlock, inputBlock, linkButton, paperclipUrl, plainTextInput, radioButtons, section } from "./common.js";
 import { assertSlackMessageBounds, truncateText } from "./limits.js";
-import { escapeMrkdwn, safeCode, safeLine, safeText } from "./text.js";
+import { escapeMrkdwn, safeCode, safeLine, safeText, safeUrl } from "./text.js";
 
 export function renderIssueCard(notification: NormalizedNotification, baseUrl: string): SlackMessage {
   const issueId = notification.issueId ?? notification.entityId ?? notification.eventId;
@@ -54,7 +54,7 @@ export function renderIssueCard(notification: NormalizedNotification, baseUrl: s
 }
 
 function oversizedCheckboxConfirmationMessage(identifier: string, issueUrl: string): SlackMessage {
-  const text = `${safeLine(identifier, 80)} _This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`;
+  const text = `${safeLine(identifier, 80)} _This confirmation has more options than Slack can show inline. <${safeUrl(issueUrl)}|Open the issue to choose them.>_`;
   const message = { text: escapeMrkdwn(`${identifier}: open in Paperclip`), blocks: [section(text)] };
   assertSlackMessageBounds(message);
   return message;
@@ -92,7 +92,7 @@ function renderInteractionCheckboxConfirmation(notification: NormalizedNotificat
       min === 0,
     ));
   } else {
-    blocks.push(section(`_This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`));
+    blocks.push(section(`_This confirmation has more options than Slack can show inline. <${safeUrl(issueUrl)}|Open the issue to choose them.>_`));
   }
   return blocks;
 }

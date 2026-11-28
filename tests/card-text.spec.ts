@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderNotification } from "../src/block-kit/index.js";
-import { cleanText, safeCode, safeLine, safeText, truncateMrkdwn } from "../src/block-kit/text.js";
+import { cleanText, escapeMrkdwn, safeCode, safeLine, safeText, truncateMrkdwn } from "../src/block-kit/text.js";
 import { renderCommandResponse, parsePaperclipCommand } from "../src/slack-control.js";
 import {
   interactionAnsweredMessage,
@@ -10,7 +10,7 @@ import {
   interactionConfirmationResolvedMessage,
   interactionSuggestedTasksReplacement,
 } from "../src/socket/replacements.js";
-import { simpleMessage } from "../src/socket/utils.js";
+import { decodeSlackText, simpleMessage } from "../src/socket/utils.js";
 import type { InteractionActionValue } from "../src/socket/types.js";
 import type { NormalizedNotification, SlackNotificationsConfig } from "../src/types.js";
 
@@ -143,5 +143,36 @@ describe("API text on cards", () => {
     expect(truncateMrkdwn("abc &amp; def", 8)).toBe("abc …");
     expect(safeCode("a`b<c", 20)).toBe("a'b&lt;c");
     expect(cleanText("^[[31mred^[[0m\ttab")).toBe("red\ttab");
+  });
+
+  it("links a URL whole or not at all", () => {
+    expect(escapeMrkdwn("(see https://x.test/Foo_(bar)).")).toBe("(see <https://x.test/Foo_(bar)>).");
+    expect(escapeMrkdwn("https://x.test/O'Brien?q=\"a\"&b=1")).toBe("<https://x.test/O'Brien?q=\"a\"&amp;b=1>");
+    expect(escapeMrkdwn("_https://x.test/a_")).toBe("_<https://x.test/a>_");
+    expect(escapeMrkdwn("https://x.test/a|b")).toBe("https://x.test/a|b");
+    expect(escapeMrkdwn("run `curl https://x.test/<a>` now")).toBe("run `curl https://x.test/&lt;a&gt;` now");
+    expect(escapeMrkdwn(`https://x.test${".".repeat(50000)}x`).startsWith("<https://x.test")).toBe(true);
+  });
+
+  it("removes only terminal sequences", () => {
+    expect(cleanText("^[A-Za-z]+$ ^[^@]+")).toBe("^[A-Za-z]+$ ^[^@]+");
+    expect(cleanText("\u001b]8;;https://x.test\u0007link\u001b]8;;\u0007")).toBe("link");
+    expect(safeLine("a\rb", 20)).toBe("a b");
+  });
+
+  it("keeps escape-heavy values within Slack's limits", () => {
+    const card = renderNotification({ ...sampleNotification, kind: "run.failed", title: "&".repeat(300), error: "<".repeat(900), blockerIds: ["&".repeat(600)] }, config);
+    expect(card.blocks?.[0]?.text?.text.endsWith("```")).toBe(true);
+    const issue = renderNotification({ ...sampleNotification, kind: "issue.blocked", blockerIds: ["&".repeat(600)] }, config);
+    for (const block of issue.blocks ?? []) for (const field of block.fields ?? []) expect(field.text.length).toBeLessThanOrEqual(2000);
+  });
+
+  it("encodes characters that would break out of a link target", () => {
+    const card = renderNotification({ ...sampleNotification, kind: "approval.decided", status: "approved", url: "http://127.0.0.1:3100/x|y> <!channel> <z" }, config);
+    expect(card.blocks?.[0]?.text?.text).not.toContain("<!channel>");
+  });
+
+  it("decodes inbound mention text", () => {
+    expect(decodeSlackText("create STOA a &amp;lt; &lt;b&gt; <https://x.test|x.test> <http://y.test>")).toBe("create STOA a &lt; <b> x.test http://y.test");
   });
 });

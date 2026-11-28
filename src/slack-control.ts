@@ -1,7 +1,7 @@
 import { ACTION_IDS, DEFAULT_PAPERCLIP_BASE_URL } from "./constants.js";
 import type { SlackMessage, SlackNotificationsConfig } from "./types.js";
 import { actionBlock, linkButton, mrkdwn, paperclipUrl, section } from "./block-kit/common.js";
-import { escapeMrkdwn, safeCode, safeLine, safeText } from "./block-kit/text.js";
+import { escapeMrkdwn, safeCode, safeLine, safeText, safeUrl } from "./block-kit/text.js";
 import { assertSlackMessageBounds } from "./block-kit/limits.js";
 
 export type PaperclipCommandName = "status" | "help" | "companies" | "issues" | "issue" | "approvals" | "create" | "wakeup" | "unknown";
@@ -249,7 +249,7 @@ function renderIssueLine(issue: RuntimeIssueSummary, baseUrl: string, company: R
   const priority = issue.priority ? ` • ${safeLine(issue.priority, 80)}` : "";
   const assignee = issue.assignee ? ` • ${safeLine(issue.assignee, 80)}` : "";
   const path = company.issuePrefix && issue.identifier ? `/${company.issuePrefix}/issues/${issue.identifier}` : `/issues/${issue.id}`;
-  return `• <${paperclipUrl(baseUrl, path)}|${safeCode(label, 80)}> — ${safeLine(issue.title, 120)}${status}${priority}${assignee}`;
+  return `• <${safeUrl(paperclipUrl(baseUrl, path))}|${safeCode(label, 80)}> — ${safeLine(issue.title, 120)}${status}${priority}${assignee}`;
 }
 
 function renderRoadmapMessage(title: string, body: string, config: SlackNotificationsConfig): SlackMessage {

@@ -4,7 +4,7 @@ import { postMessage, respondToInteraction } from "../slack-api.js";
 import { parsePaperclipCommand, renderCommandResponse, type RuntimeCommandData, type RuntimeCommandResult, type RuntimeCompanySummary, type RuntimeIssueSummary, type RuntimeStatusSummary } from "../slack-control.js";
 import type { SlackNotificationsConfig } from "../types.js";
 import type { CommandContext, SocketContext } from "./types.js";
-import { issuePath, looksLikeUuid, recordField, stringField, stripSlackMentions } from "./utils.js";
+import { decodeSlackText, issuePath, looksLikeUuid, recordField, stringField, stripSlackMentions } from "./utils.js";
 
 export async function handleSlackEvent(
   ctx: SocketContext,
@@ -18,7 +18,7 @@ export async function handleSlackEvent(
   if (eventType === "app_mention") {
     const channel = stringField(event.channel) ?? config.defaultChannelId;
     const threadTs = stringField(event.thread_ts) ?? stringField(event.ts);
-    const commandText = stripSlackMentions(stringField(event.text) ?? "");
+    const commandText = decodeSlackText(stripSlackMentions(stringField(event.text) ?? ""));
     const message = await buildCommandMessage(ctx, config, commandText, {
       source: "mention",
       channelId: channel,

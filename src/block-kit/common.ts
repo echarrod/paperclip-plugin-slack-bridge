@@ -18,7 +18,7 @@ export function section(text: string, accessory?: Record<string, unknown>): Slac
 export function fieldsBlock(fields: Array<[string, unknown | undefined]>): SlackBlock | null {
   const rendered = fields
     .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== "")
-    .map(([label, value]) => mrkdwn(`*${label}*\n${safeText(value, 450)}`));
+    .map(([label, value]) => mrkdwn(truncateMrkdwn(`*${label}*\n${safeText(value, 450)}`, 2000)));
   if (rendered.length === 0) return null;
   return { type: "section", fields: rendered };
 }

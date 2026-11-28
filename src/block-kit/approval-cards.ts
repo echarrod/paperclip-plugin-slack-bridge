@@ -2,7 +2,7 @@ import { ACTION_IDS } from "../constants.js";
 import type { NormalizedNotification, SlackMessage } from "../types.js";
 import { actionBlock, button, contextFooter, fieldsBlock, linkButton, mrkdwn, paperclipUrl, section } from "./common.js";
 import { assertSlackMessageBounds } from "./limits.js";
-import { escapeMrkdwn, safeCode, safeLine, safeText } from "./text.js";
+import { escapeMrkdwn, safeCode, safeLine, safeText, safeUrl } from "./text.js";
 
 export function renderApprovalCard(notification: NormalizedNotification, baseUrl: string): SlackMessage {
   const approvalId = notification.approvalId ?? notification.entityId ?? notification.eventId;
@@ -57,7 +57,7 @@ function renderResolvedApprovalReceipt(status: string | undefined, title: string
     text: `${label}: ${safeTitle}`,
     blocks: [{
       type: "section",
-      text: mrkdwn(`${label} · <${url}|View in Paperclip>\n${safeTitle}`),
+      text: mrkdwn(`${label} · <${safeUrl(url)}|View in Paperclip>\n${safeTitle}`),
     }],
   };
 }

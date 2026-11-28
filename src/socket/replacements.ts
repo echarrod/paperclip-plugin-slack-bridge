@@ -1,5 +1,5 @@
 import { mrkdwn } from "../block-kit/common.js";
-import { escapeMrkdwn, safeLine, safeText, truncateMrkdwn } from "../block-kit/text.js";
+import { escapeMrkdwn, safeLine, safeText, safeUrl, truncateMrkdwn } from "../block-kit/text.js";
 import { ACTION_IDS } from "../constants.js";
 import type { SlackBlock, SlackMessage } from "../types.js";
 import type { InteractionActionValue, IssueInteractionRef, SlackActionResponse, SocketContext } from "./types.js";
@@ -35,7 +35,7 @@ export function replaceOriginalResponse(message: SlackMessage): SlackActionRespo
 }
 
 function oversizedCheckboxConfirmationMessage(identifier: string, issueUrl: string): SlackMessage {
-  const text = `${safeLine(identifier, 80)} _This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`;
+  const text = `${safeLine(identifier, 80)} _This confirmation has more options than Slack can show inline. <${safeUrl(issueUrl)}|Open the issue to choose them.>_`;
   return { text: escapeMrkdwn(`${identifier}: open in Paperclip`), blocks: [{ type: "section", text: mrkdwn(text) }] };
 }
 
@@ -141,7 +141,7 @@ export function interactionCheckboxConfirmationPendingMessage(
     },
     ...(supportsInlineAccept
       ? [checkboxInputBlock(options, defaultSelectedOptionIds, minSelected === 0)]
-      : [{ type: "section" as const, text: mrkdwn(`_This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`) }]),
+      : [{ type: "section" as const, text: mrkdwn(`_This confirmation has more options than Slack can show inline. <${safeUrl(issueUrl)}|Open the issue to choose them.>_`) }]),
   ];
   return {
     text: escapeMrkdwn(`${title}: checkbox confirmation requested`),
@@ -329,7 +329,7 @@ export function interactionConfirmationResolvedMessage(title: string, status: st
     text: escapeMrkdwn(`${label}: ${title}`),
     blocks: [{
       type: "section",
-      text: mrkdwn(`${escapeMrkdwn(label)} · <${issueUrl}|View in Paperclip>\n${safeLine(title, 220)}`),
+      text: mrkdwn(`${escapeMrkdwn(label)} · <${safeUrl(issueUrl)}|View in Paperclip>\n${safeLine(title, 220)}`),
     }],
   };
 }

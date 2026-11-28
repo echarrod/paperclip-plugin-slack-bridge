@@ -31,6 +31,15 @@ export function looksLikeUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
+/** Slack sends message text as mrkdwn: links as `<url|label>` and `& < >` as entities. */
+export function decodeSlackText(text: string): string {
+  return text
+    .replace(/<((?:https?|mailto):[^<>|]*)(?:\|([^<>]*))?>/g, (_match, url: string, label?: string) => label ?? url)
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
 export function stripSlackMentions(text: string): string {
   return text.replace(/<@[A-Z0-9]+>/g, "").trim();
 }
