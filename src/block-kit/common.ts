@@ -1,8 +1,10 @@
 import type { NormalizedNotification, SlackBlock } from "../types.js";
 import { truncateText } from "./limits.js";
+import { safeLine, safeText, truncateMrkdwn } from "./text.js";
 
 export function mrkdwn(text: string) {
-  return { type: "mrkdwn" as const, text };
+  // verbatim stops Slack turning bare "@channel" or "#name" into mentions; links we write are explicit.
+  return { type: "mrkdwn" as const, text, verbatim: true };
 }
 
 export function plainText(text: string) {
@@ -10,13 +12,13 @@ export function plainText(text: string) {
 }
 
 export function section(text: string, accessory?: Record<string, unknown>): SlackBlock {
-  return { type: "section", text: mrkdwn(truncateText(text, 2900)), ...(accessory ? { accessory } : {}) };
+  return { type: "section", text: mrkdwn(truncateMrkdwn(text, 2900)), ...(accessory ? { accessory } : {}) };
 }
 
 export function fieldsBlock(fields: Array<[string, unknown | undefined]>): SlackBlock | null {
   const rendered = fields
     .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== "")
-    .map(([label, value]) => mrkdwn(`*${label}*\n${truncateText(value, 450)}`));
+    .map(([label, value]) => mrkdwn(`*${label}*\n${safeText(value, 450)}`));
   if (rendered.length === 0) return null;
   return { type: "section", fields: rendered };
 }
@@ -25,7 +27,7 @@ export function contextFooter(notification: NormalizedNotification): SlackBlock 
   const when = notification.occurredAt || new Date().toISOString();
   return {
     type: "context",
-    elements: [mrkdwn(`Paperclip • ${notification.kind} • ${when}`)],
+    elements: [mrkdwn(`Paperclip • ${notification.kind} • ${safeLine(when, 80)}`)],
   };
 }
 

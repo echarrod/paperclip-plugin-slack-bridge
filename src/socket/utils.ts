@@ -1,3 +1,5 @@
+import { mrkdwn } from "../block-kit/common.js";
+import { escapeMrkdwn, safeLine, truncateMrkdwn } from "../block-kit/text.js";
 import { ACTION_IDS, DEFAULT_PAPERCLIP_BASE_URL } from "../constants.js";
 import type { RuntimeCompanySummary, RuntimeIssueSummary } from "../slack-control.js";
 import type { SlackMessage, SlackNotificationsConfig } from "../types.js";
@@ -13,9 +15,9 @@ export function issueInteractionPath(issueId: string, companyPrefix?: string): s
 export function simpleMessage(title: string, body: string, config: SlackNotificationsConfig, urlOverride?: string): SlackMessage {
   const baseUrl = urlOverride ?? config.paperclipBaseUrl ?? DEFAULT_PAPERCLIP_BASE_URL;
   return {
-    text: `${title}: ${body}`,
+    text: escapeMrkdwn(`${title}: ${body}`),
     blocks: [
-      { type: "section", text: { type: "mrkdwn", text: `*${title}*\n${body}` } },
+      { type: "section", text: mrkdwn(truncateMrkdwn(`*${safeLine(title, 220)}*\n${escapeMrkdwn(body)}`, 2900)) },
       { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "Open Paperclip" }, url: baseUrl, action_id: ACTION_IDS.paperclipHomeOpen }] },
     ],
   };

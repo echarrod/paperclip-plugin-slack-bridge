@@ -1,7 +1,8 @@
 import { ACTION_IDS } from "../constants.js";
 import type { NormalizedNotification, SlackMessage } from "../types.js";
-import { actionBlock, button, contextFooter, fieldsBlock, linkButton, paperclipUrl, section } from "./common.js";
-import { assertSlackMessageBounds, truncateText } from "./limits.js";
+import { actionBlock, button, contextFooter, fieldsBlock, linkButton, mrkdwn, paperclipUrl, section } from "./common.js";
+import { assertSlackMessageBounds } from "./limits.js";
+import { escapeMrkdwn, safeCode, safeLine, safeText } from "./text.js";
 
 export function renderApprovalCard(notification: NormalizedNotification, baseUrl: string): SlackMessage {
   const approvalId = notification.approvalId ?? notification.entityId ?? notification.eventId;
@@ -30,17 +31,17 @@ export function renderApprovalCard(notification: NormalizedNotification, baseUrl
     ]
     : [linkButton("Open in Paperclip", url, ACTION_IDS.approvalOpen)];
   const blocks = [
-    section(`${heading}\n*${truncateText(approvalTitle, 220)}*`),
-    ...(summary ? [section(`*Summary*\n${truncateText(summary, 1450)}`)] : []),
-    ...(notification.recommendedAction ? [section(`*Recommended action*\n${quoteForSlack(truncateText(notification.recommendedAction, 1100))}`)] : []),
-    ...(notification.risks && notification.risks.length > 0 ? [section(`*Risks*\n${notification.risks.slice(0, 4).map((risk) => `• ${truncateText(risk, 320)}`).join("\n")}`)] : []),
+    section(`${heading}\n*${safeLine(approvalTitle, 220)}*`),
+    ...(summary ? [section(`*Summary*\n${safeText(summary, 1450)}`)] : []),
+    ...(notification.recommendedAction ? [section(`*Recommended action*\n${quoteForSlack(safeText(notification.recommendedAction, 1100))}`)] : []),
+    ...(notification.risks && notification.risks.length > 0 ? [section(`*Risks*\n${notification.risks.slice(0, 4).map((risk) => `• ${safeLine(risk, 320)}`).join("\n")}`)] : []),
     ...(linkedIssues ? [section(linkedIssues)] : []),
     ...(fields ? [fields] : []),
-    ...(notification.decisionNote ? [section(`*Decision note*\n${truncateText(notification.decisionNote, 600)}`)] : []),
+    ...(notification.decisionNote ? [section(`*Decision note*\n${safeText(notification.decisionNote, 600)}`)] : []),
     actionBlock(actions),
     contextFooter(notification),
   ];
-  const message = { text: `${isPendingRequest ? "Approval requested" : humanizeApprovalStatus(notification.status)}: ${approvalTitle}`, blocks };
+  const message = { text: escapeMrkdwn(`${isPendingRequest ? "Approval requested" : humanizeApprovalStatus(notification.status)}: ${approvalTitle}`), blocks };
   assertSlackMessageBounds(message);
   return message;
 }
@@ -50,13 +51,13 @@ function approvalPath(approvalId: string, companyPrefix?: string): string {
 }
 
 function renderResolvedApprovalReceipt(status: string | undefined, title: string, url: string): SlackMessage {
-  const label = approvalReceiptLabel(status);
-  const safeTitle = truncateText(title, 220);
+  const label = escapeMrkdwn(approvalReceiptLabel(status));
+  const safeTitle = safeLine(title, 220);
   return {
     text: `${label}: ${safeTitle}`,
     blocks: [{
       type: "section",
-      text: { type: "mrkdwn", text: `${label} · <${url}|View in Paperclip>\n${safeTitle}` },
+      text: mrkdwn(`${label} · <${url}|View in Paperclip>\n${safeTitle}`),
     }],
   };
 }
@@ -102,13 +103,13 @@ function renderLinkedIssues(
   if (linkedIssues && linkedIssues.length > 0) {
     const rendered = linkedIssues.slice(0, 4).map((issue) => {
       const key = issue.identifier ?? issue.id ?? "issue";
-      const title = issue.title ? ` — ${truncateText(issue.title, 220)}` : "";
-      return `• \`${key}\`${title}`;
+      const title = issue.title ? ` — ${safeLine(issue.title, 220)}` : "";
+      return `• \`${safeCode(key, 80)}\`${title}`;
     });
     return `*Linked task${linkedIssues.length === 1 ? "" : "s"}*\n${rendered.join("\n")}`;
   }
   if (fallbackIssueIds && fallbackIssueIds.length > 0) {
-    return `*Linked task${fallbackIssueIds.length === 1 ? "" : "s"}*\n${fallbackIssueIds.map((id) => `• \`${id}\``).join("\n")}`;
+    return `*Linked task${fallbackIssueIds.length === 1 ? "" : "s"}*\n${fallbackIssueIds.map((id) => `• \`${safeCode(id, 80)}\``).join("\n")}`;
   }
   return undefined;
 }

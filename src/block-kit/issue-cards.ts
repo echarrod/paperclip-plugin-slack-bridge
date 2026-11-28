@@ -2,6 +2,7 @@ import { ACTION_IDS } from "../constants.js";
 import type { NormalizedNotification, SlackMessage, SuggestedTaskDraft } from "../types.js";
 import { actionBlock, button, checkboxes, contextFooter, fieldsBlock, inputBlock, linkButton, paperclipUrl, plainTextInput, radioButtons, section } from "./common.js";
 import { assertSlackMessageBounds, truncateText } from "./limits.js";
+import { escapeMrkdwn, safeCode, safeLine, safeText } from "./text.js";
 
 export function renderIssueCard(notification: NormalizedNotification, baseUrl: string): SlackMessage {
   const issueId = notification.issueId ?? notification.entityId ?? notification.eventId;
@@ -14,7 +15,7 @@ export function renderIssueCard(notification: NormalizedNotification, baseUrl: s
   const oversizedCheckboxConfirmation = enrichedCheckboxConfirmation && (notification.interactionCheckboxConfirmation?.options.length ?? 0) > 10;
   if (oversizedCheckboxConfirmation) return oversizedCheckboxConfirmationMessage(notification.identifier ?? issueId, url);
   const heading = issueHeading(notification);
-  const body = !enrichedInteraction && notification.description ? `\n>${truncateText(notification.description, 900)}` : "";
+  const body = !enrichedInteraction && notification.description ? `\n>${safeText(notification.description, 900).replace(/\n/g, "\n>")}` : "";
   const interactionBlocks = enrichedSuggestedTasks
     ? renderInteractionSuggestedTasks(notification)
     : enrichedCheckboxConfirmation
@@ -38,7 +39,7 @@ export function renderIssueCard(notification: NormalizedNotification, baseUrl: s
     ] as Array<[string, string | undefined]> : []),
   ]);
   const title = enrichedInteraction ? (notification.identifier ?? notification.title.replace(/^Human input needed for\s+/i, "")) : notification.title;
-  const topSection = enrichedInteraction ? heading : `${heading}\n*${truncateText(title, 220)}*${body}`;
+  const topSection = enrichedInteraction ? heading : `${heading}\n*${safeLine(title, 220)}*${body}`;
   const blocks = [
     section(topSection),
     ...interactionBlocks,
@@ -47,14 +48,14 @@ export function renderIssueCard(notification: NormalizedNotification, baseUrl: s
     ...(oversizedCheckboxConfirmation ? [] : [actionBlock([linkButton("Open Issue", url, ACTION_IDS.issueOpen)])]),
     contextFooter(notification),
   ];
-  const message = { text: `${plainKind(notification)}: ${title}`, blocks };
+  const message = { text: escapeMrkdwn(`${plainKind(notification)}: ${title}`), blocks };
   assertSlackMessageBounds(message);
   return message;
 }
 
 function oversizedCheckboxConfirmationMessage(identifier: string, issueUrl: string): SlackMessage {
-  const text = `${identifier} _This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`;
-  const message = { text: `${identifier}: open in Paperclip`, blocks: [section(text)] };
+  const text = `${safeLine(identifier, 80)} _This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`;
+  const message = { text: escapeMrkdwn(`${identifier}: open in Paperclip`), blocks: [section(text)] };
   assertSlackMessageBounds(message);
   return message;
 }
@@ -62,18 +63,18 @@ function oversizedCheckboxConfirmationMessage(identifier: string, issueUrl: stri
 function renderInteractionConfirmation(notification: NormalizedNotification) {
   const confirmation = notification.interactionConfirmation;
   if (notification.kind !== "human.input_needed" || notification.interactionKind !== "request_confirmation" || !confirmation) return [];
-  const title = notification.interactionTitle ? `*${truncateText(notification.interactionTitle, 220)}*\n` : "";
-  const summary = notification.interactionSummary ? `\n_${truncateText(notification.interactionSummary, 450)}_` : "";
-  const details = confirmation.detailsMarkdown ? `\n>${truncateText(confirmation.detailsMarkdown, 900).replace(/\n/g, "\n>")}` : "";
-  return [section(`${title}*Confirmation requested*\n${truncateText(confirmation.prompt, 900)}${summary}${details}`)];
+  const title = notification.interactionTitle ? `*${safeLine(notification.interactionTitle, 220)}*\n` : "";
+  const summary = notification.interactionSummary ? `\n_${safeText(notification.interactionSummary, 450)}_` : "";
+  const details = confirmation.detailsMarkdown ? `\n>${safeText(confirmation.detailsMarkdown, 900).replace(/\n/g, "\n>")}` : "";
+  return [section(`${title}*Confirmation requested*\n${safeText(confirmation.prompt, 900)}${summary}${details}`)];
 }
 
 function renderInteractionCheckboxConfirmation(notification: NormalizedNotification, issueUrl: string) {
   const confirmation = notification.interactionCheckboxConfirmation;
   if (notification.kind !== "human.input_needed" || notification.interactionKind !== "request_checkbox_confirmation" || !confirmation) return [];
-  const title = notification.interactionTitle ? `*${truncateText(notification.interactionTitle, 220)}*\n` : "";
-  const summary = notification.interactionSummary ? `\n_${truncateText(notification.interactionSummary, 450)}_` : "";
-  const details = confirmation.detailsMarkdown ? `\n>${truncateText(confirmation.detailsMarkdown, 900).replace(/\n/g, "\n>")}` : "";
+  const title = notification.interactionTitle ? `*${safeLine(notification.interactionTitle, 220)}*\n` : "";
+  const summary = notification.interactionSummary ? `\n_${safeText(notification.interactionSummary, 450)}_` : "";
+  const details = confirmation.detailsMarkdown ? `\n>${safeText(confirmation.detailsMarkdown, 900).replace(/\n/g, "\n>")}` : "";
   const min = confirmation.minSelected ?? 0;
   const max = confirmation.maxSelected ?? null;
   const bounds = max !== null
@@ -81,7 +82,7 @@ function renderInteractionCheckboxConfirmation(notification: NormalizedNotificat
     : min > 0
       ? `Select at least ${min} option${min === 1 ? "" : "s"}.`
       : "Select any options that apply.";
-  const blocks = [section(`${title}*Checkbox confirmation requested*\n${truncateText(confirmation.prompt, 900)}${summary}${details}\n_${bounds}_`)];
+  const blocks = [section(`${title}*Checkbox confirmation requested*\n${safeText(confirmation.prompt, 900)}${summary}${details}\n_${bounds}_`)];
   if (confirmation.options.length <= 10) {
     blocks.push(inputBlock(
       checkboxConfirmationBlockId(),
@@ -100,13 +101,13 @@ function renderInteractionSuggestedTasks(notification: NormalizedNotification) {
   const suggested = notification.interactionSuggestedTasks;
   if (notification.kind !== "human.input_needed" || notification.interactionKind !== "suggest_tasks" || !suggested) return [];
   const visibleTasks = visibleSuggestedTasks(suggested.tasks);
-  const title = notification.interactionTitle ? `*${truncateText(notification.interactionTitle, 220)}*\n` : "";
-  const summary = notification.interactionSummary ? `\n_${truncateText(notification.interactionSummary, 450)}_` : "";
+  const title = notification.interactionTitle ? `*${safeLine(notification.interactionTitle, 220)}*\n` : "";
+  const summary = notification.interactionSummary ? `\n_${safeText(notification.interactionSummary, 450)}_` : "";
   const taskLines = visibleTasks.slice(0, 6).map((task, index) => {
-    const meta = [task.priority, task.workMode].filter(Boolean).join(" · ");
-    const description = task.description ? ` — ${truncateText(task.description, 160)}` : "";
-    const parent = task.parentClientKey ? ` _(requires ${task.parentClientKey})_` : "";
-    return `${index + 1}. *${truncateText(task.title, 160)}*${meta ? ` _${meta}_` : ""}${parent}${description}`;
+    const meta = [task.priority, task.workMode].filter(Boolean).map((item) => safeLine(item, 40)).join(" · ");
+    const description = task.description ? ` — ${safeLine(task.description, 160)}` : "";
+    const parent = task.parentClientKey ? ` _(requires ${safeLine(task.parentClientKey, 80)})_` : "";
+    return `${index + 1}. *${safeLine(task.title, 160)}*${meta ? ` _${meta}_` : ""}${parent}${description}`;
   }).join("\n");
   const hiddenCount = suggested.tasks.length - visibleTasks.length;
   const hiddenNote = hiddenCount > 0 ? `\n_${hiddenCount} hidden/internal suggestion${hiddenCount === 1 ? "" : "s"} omitted from Slack._` : "";
@@ -133,15 +134,15 @@ function visibleSuggestedTasks(tasks: SuggestedTaskDraft[]): SuggestedTaskDraft[
 function renderInteractionQuestions(notification: NormalizedNotification) {
   const questions = notification.interactionQuestions ?? [];
   if (notification.kind !== "human.input_needed" || questions.length === 0) return [];
-  const title = notification.interactionTitle ? `*${truncateText(notification.interactionTitle, 220)}*\n` : "";
+  const title = notification.interactionTitle ? `*${safeLine(notification.interactionTitle, 220)}*\n` : "";
   return questions.slice(0, 3).flatMap((question, index) => {
     const required = question.required ? " · required" : "";
-    const help = question.helpText ? `\n_${truncateText(question.helpText, 450)}_` : "";
+    const help = question.helpText ? `\n_${safeText(question.helpText, 450)}_` : "";
     const optionElement = question.selectionMode === "multi"
       ? checkboxes(interactionOptionActionId(index), question.options)
       : radioButtons(interactionOptionActionId(index), question.options);
     return [
-      section(`${title}*Question ${index + 1}${required}*\n${truncateText(question.prompt, 500)}${help}`),
+      section(`${title}*Question ${index + 1}${required}*\n${safeText(question.prompt, 500)}${help}`),
       inputBlock(
         interactionOptionBlockId(index),
         question.selectionMode === "multi" ? "Pick one or more" : "Pick one",
@@ -288,7 +289,7 @@ function isEnrichedSuggestedTasksNotification(notification: NormalizedNotificati
 
 function issueHeading(notification: NormalizedNotification): string {
   switch (notification.kind) {
-    case "human.input_needed": return isEnrichedSuggestedTasksNotification(notification) ? `*Suggested tasks for ${truncateText(notification.identifier ?? "human", 80)}* :clipboard:` : isEnrichedCheckboxConfirmationNotification(notification) ? `*Checklist confirmation for ${truncateText(notification.identifier ?? "human", 80)}* :white_check_mark:` : isEnrichedConfirmationNotification(notification) ? `*Confirmation for ${truncateText(notification.identifier ?? "human", 80)}* :white_check_mark:` : isEnrichedQuestionNotification(notification) ? `*Question for ${truncateText(notification.identifier ?? "human", 80)}* :question:` : "*Human input needed* :raised_hand:";
+    case "human.input_needed": return isEnrichedSuggestedTasksNotification(notification) ? `*Suggested tasks for ${safeLine(notification.identifier ?? "human", 80)}* :clipboard:` : isEnrichedCheckboxConfirmationNotification(notification) ? `*Checklist confirmation for ${safeLine(notification.identifier ?? "human", 80)}* :white_check_mark:` : isEnrichedConfirmationNotification(notification) ? `*Confirmation for ${safeLine(notification.identifier ?? "human", 80)}* :white_check_mark:` : isEnrichedQuestionNotification(notification) ? `*Question for ${safeLine(notification.identifier ?? "human", 80)}* :question:` : "*Human input needed* :raised_hand:";
     case "issue.assigned": return "*Issue assigned / wakeup requested* :bell:";
     case "issue.blocked": return "*Issue blocked* :no_entry:";
     case "issue.unblocked": return "*Issue unblocked* :white_check_mark:";

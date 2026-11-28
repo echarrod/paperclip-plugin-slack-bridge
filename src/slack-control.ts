@@ -1,7 +1,8 @@
 import { ACTION_IDS, DEFAULT_PAPERCLIP_BASE_URL } from "./constants.js";
 import type { SlackMessage, SlackNotificationsConfig } from "./types.js";
 import { actionBlock, linkButton, mrkdwn, paperclipUrl, section } from "./block-kit/common.js";
-import { assertSlackMessageBounds, truncateText } from "./block-kit/limits.js";
+import { escapeMrkdwn, safeCode, safeLine, safeText } from "./block-kit/text.js";
+import { assertSlackMessageBounds } from "./block-kit/limits.js";
 
 export type PaperclipCommandName = "status" | "help" | "companies" | "issues" | "issue" | "approvals" | "create" | "wakeup" | "unknown";
 
@@ -102,10 +103,10 @@ export function renderCommandResponse(command: ParsedPaperclipCommand, config: S
 export function renderStatusMessage(config: SlackNotificationsConfig, summary?: RuntimeStatusSummary): SlackMessage {
   const baseUrl = config.paperclipBaseUrl ?? DEFAULT_PAPERCLIP_BASE_URL;
   const companyText = summary?.companyLabels?.length
-    ? `\nVisible companies: ${summary.companyLabels.map((label) => `\`${label}\``).join(", ")}${summary.visibleCompanyCount && summary.visibleCompanyCount > summary.companyLabels.length ? ` +${summary.visibleCompanyCount - summary.companyLabels.length} more` : ""}`
+    ? `\nVisible companies: ${summary.companyLabels.map((label) => `\`${safeCode(label, 80)}\``).join(", ")}${summary.visibleCompanyCount && summary.visibleCompanyCount > summary.companyLabels.length ? ` +${summary.visibleCompanyCount - summary.companyLabels.length} more` : ""}`
     : "";
   const defaultCompany = config.defaultCompanyId ? `\nDefault company: \`${config.defaultCompanyId}\`` : "";
-  const note = summary?.note ? `\n_${summary.note}_` : "";
+  const note = summary?.note ? `\n_${safeText(summary.note)}_` : "";
   const blocks = [
     section(`*Paperclip is connected.*\nSocket Mode ingress is online. Paperclip event notifications are enabled; Slack control flows are deterministic.${companyText}${defaultCompany}${note}`),
     {
@@ -142,10 +143,10 @@ export function renderCompaniesMessage(summary: RuntimeCommandData["companies"] 
   const baseUrl = config.paperclipBaseUrl ?? DEFAULT_PAPERCLIP_BASE_URL;
   const companies = summary?.companies ?? [];
   const lines = companies.length
-    ? companies.map((company) => `• ${company.issuePrefix ? `\`${company.issuePrefix}\` ` : ""}*${escapeMrkdwn(company.name)}* — \`${company.id}\``).join("\n")
+    ? companies.map((company) => `• ${company.issuePrefix ? `\`${safeCode(company.issuePrefix, 40)}\` ` : ""}*${safeLine(company.name, 120)}* — \`${safeCode(company.id, 80)}\``).join("\n")
     : "No visible companies were returned by the Paperclip SDK.";
   const total = summary?.total && summary.total > companies.length ? `\n_Showing ${companies.length} of ${summary.total}._` : "";
-  const note = summary?.note ? `\n_${summary.note}_` : "";
+  const note = summary?.note ? `\n_${safeText(summary.note)}_` : "";
   const blocks = [
     section(`*Visible Paperclip companies*\n${lines}${total}${note}`),
     actionBlock([linkButton("Open Paperclip", baseUrl, ACTION_IDS.paperclipHomeOpen)]),
@@ -158,8 +159,8 @@ export function renderCompaniesMessage(summary: RuntimeCommandData["companies"] 
 export function renderIssuesMessage(summary: RuntimeCommandData["issues"] | undefined, config: SlackNotificationsConfig): SlackMessage {
   const baseUrl = config.paperclipBaseUrl ?? DEFAULT_PAPERCLIP_BASE_URL;
   if (!summary?.company) {
-    const query = summary?.query ? ` for \`${summary.query}\`` : "";
-    const note = summary?.note ?? "Use `/paperclip companies` to pick a company, then `/paperclip issues <prefix-or-name>`.";
+    const query = summary?.query ? ` for \`${safeCode(summary.query, 200)}\`` : "";
+    const note = safeText(summary?.note ?? "Use `/paperclip companies` to pick a company, then `/paperclip issues <prefix-or-name>`.");
     const message = {
       text: "Choose a Paperclip company before listing issues.",
       blocks: [section(`*Issues${query}*\n${note}`), actionBlock([linkButton("Open Paperclip", baseUrl, ACTION_IDS.paperclipHomeOpen)])],
@@ -174,12 +175,12 @@ export function renderIssuesMessage(summary: RuntimeCommandData["issues"] | unde
   const lines = summary.issues.length
     ? summary.issues.map((issue) => renderIssueLine(issue, baseUrl, company)).join("\n")
     : "No recent issues were returned for this company.";
-  const note = summary.note ? `\n_${summary.note}_` : "";
+  const note = summary.note ? `\n_${safeText(summary.note)}_` : "";
   const blocks = [
-    section(`*Recent issues — ${escapeMrkdwn(heading)}*\n${lines}${note}`),
+    section(`*Recent issues — ${safeLine(heading, 160)}*\n${lines}${note}`),
     actionBlock([linkButton("Open Issues", paperclipUrl(baseUrl, companyPath), ACTION_IDS.issueOpen)]),
   ];
-  const message = { text: `Recent Paperclip issues for ${heading}.`, blocks };
+  const message = { text: escapeMrkdwn(`Recent Paperclip issues for ${heading}.`), blocks };
   assertSlackMessageBounds(message);
   return message;
 }
@@ -187,8 +188,8 @@ export function renderIssuesMessage(summary: RuntimeCommandData["issues"] | unde
 export function renderIssueDetailMessage(summary: RuntimeCommandData["issue"] | undefined, config: SlackNotificationsConfig): SlackMessage {
   const baseUrl = config.paperclipBaseUrl ?? DEFAULT_PAPERCLIP_BASE_URL;
   if (!summary?.issue || !summary.company) {
-    const query = summary?.query ? `\`${summary.query}\`` : "that issue";
-    const note = summary?.note ?? "Try `/paperclip issues <company>` first, then `/paperclip issue <issue-key>`.";
+    const query = summary?.query ? `\`${safeCode(summary.query, 200)}\`` : "that issue";
+    const note = safeText(summary?.note ?? "Try `/paperclip issues <company>` first, then `/paperclip issue <issue-key>`.");
     const message = { text: "Paperclip issue not found.", blocks: [section(`*Issue ${query}*\n${note}`)] };
     assertSlackMessageBounds(message);
     return message;
@@ -198,18 +199,18 @@ export function renderIssueDetailMessage(summary: RuntimeCommandData["issue"] | 
   const label = issue.identifier ?? issue.id;
   const path = company.issuePrefix && issue.identifier ? `/${company.issuePrefix}/issues/${issue.identifier}` : `/issues/${issue.id}`;
   const fields = [
-    `*Status:* ${issue.status ?? "unknown"}`,
-    `*Priority:* ${issue.priority ?? "unset"}`,
-    `*Assignee:* ${issue.assignee ?? "unassigned"}`,
-    `*Company:* ${company.issuePrefix ? `${company.name} (${company.issuePrefix})` : company.name}`,
+    `*Status:* ${safeLine(issue.status ?? "unknown", 80)}`,
+    `*Priority:* ${safeLine(issue.priority ?? "unset", 80)}`,
+    `*Assignee:* ${safeLine(issue.assignee ?? "unassigned", 120)}`,
+    `*Company:* ${safeLine(company.issuePrefix ? `${company.name} (${company.issuePrefix})` : company.name, 160)}`,
   ];
-  const description = issue.description ? `\n${escapeMrkdwn(truncateText(issue.description, 900))}` : "";
+  const description = issue.description ? `\n${safeText(issue.description, 900)}` : "";
   const blocks = [
-    section(`*${escapeMrkdwn(label)} — ${escapeMrkdwn(truncateText(issue.title, 180))}*${description}`),
+    section(`*${safeLine(label, 80)} — ${safeLine(issue.title, 180)}*${description}`),
     { type: "section", fields: fields.map((text) => mrkdwn(text)) },
     actionBlock([linkButton("Open Issue", paperclipUrl(baseUrl, path), ACTION_IDS.issueOpen)]),
   ];
-  const message = { text: `Paperclip issue ${label}: ${issue.title}`, blocks };
+  const message = { text: escapeMrkdwn(`Paperclip issue ${label}: ${issue.title}`), blocks };
   assertSlackMessageBounds(message);
   return message;
 }
@@ -218,11 +219,11 @@ export function renderCommandResultMessage(result: RuntimeCommandResult | undefi
   const baseUrl = config.paperclipBaseUrl ?? DEFAULT_PAPERCLIP_BASE_URL;
   const effective = result ?? { ok: false, title: fallbackTitle, body: "Command did not return a result." };
   const status = effective.ok ? "✅" : "⚠️";
-  const body = `*${status} ${escapeMrkdwn(effective.title)}*\n${escapeMrkdwn(effective.body)}`;
+  const body = `*${status} ${safeLine(effective.title, 220)}*\n${escapeMrkdwn(effective.body)}`;
   const buttons = [linkButton("Open Paperclip", baseUrl, ACTION_IDS.paperclipHomeOpen)];
   if (effective.urlPath) buttons.unshift(linkButton("Open Issue", paperclipUrl(baseUrl, effective.urlPath), ACTION_IDS.issueOpen));
   const blocks = [section(body), actionBlock(buttons)];
-  const message = { text: `${effective.title}: ${effective.body}`, blocks };
+  const message = { text: escapeMrkdwn(`${effective.title}: ${effective.body}`), blocks };
   assertSlackMessageBounds(message);
   return message;
 }
@@ -231,7 +232,7 @@ export function renderInteractionAck(actionId: string, value: string | undefined
   const baseUrl = config.paperclipBaseUrl ?? DEFAULT_PAPERCLIP_BASE_URL;
   const actionLabel = actionIdToLabel(actionId);
   const body = actionId === ACTION_IDS.approvalApprove || actionId === ACTION_IDS.approvalDeny || actionId === ACTION_IDS.approvalRequestRevision
-    ? `${actionLabel} received for \`${value ?? "unknown approval"}\`. If the direct Paperclip API call is unavailable, open Paperclip to finish the approval manually.`
+    ? `${actionLabel} received for \`${safeCode(value ?? "unknown approval", 200)}\`. If the direct Paperclip API call is unavailable, open Paperclip to finish the approval manually.`
     : `${actionLabel} received.`;
   const blocks = [
     section(`*${actionLabel}*\n${body}`),
@@ -244,11 +245,11 @@ export function renderInteractionAck(actionId: string, value: string | undefined
 
 function renderIssueLine(issue: RuntimeIssueSummary, baseUrl: string, company: RuntimeCompanySummary): string {
   const label = issue.identifier ?? issue.id;
-  const status = issue.status ? ` • ${issue.status}` : "";
-  const priority = issue.priority ? ` • ${issue.priority}` : "";
-  const assignee = issue.assignee ? ` • ${issue.assignee}` : "";
+  const status = issue.status ? ` • ${safeLine(issue.status, 80)}` : "";
+  const priority = issue.priority ? ` • ${safeLine(issue.priority, 80)}` : "";
+  const assignee = issue.assignee ? ` • ${safeLine(issue.assignee, 80)}` : "";
   const path = company.issuePrefix && issue.identifier ? `/${company.issuePrefix}/issues/${issue.identifier}` : `/issues/${issue.id}`;
-  return `• <${paperclipUrl(baseUrl, path)}|${escapeMrkdwn(label)}> — ${escapeMrkdwn(truncateText(issue.title, 120))}${status}${priority}${assignee}`;
+  return `• <${paperclipUrl(baseUrl, path)}|${safeCode(label, 80)}> — ${safeLine(issue.title, 120)}${status}${priority}${assignee}`;
 }
 
 function renderRoadmapMessage(title: string, body: string, config: SlackNotificationsConfig): SlackMessage {
@@ -265,8 +266,8 @@ function renderRoadmapMessage(title: string, body: string, config: SlackNotifica
 function renderUnknownMessage(raw: string, config: SlackNotificationsConfig): SlackMessage {
   const help = renderHelpMessage(config);
   const message = {
-    text: `Unknown Paperclip command: ${raw}`,
-    blocks: [section(`Unknown Paperclip command: \`${raw}\`.`), ...(help.blocks ?? [])],
+    text: escapeMrkdwn(`Unknown Paperclip command: ${raw}`),
+    blocks: [section(`Unknown Paperclip command: \`${safeCode(raw, 400)}\`.`), ...(help.blocks ?? [])],
   };
   assertSlackMessageBounds(message);
   return message;
@@ -283,8 +284,4 @@ function actionIdToLabel(actionId: string): string {
     case ACTION_IDS.paperclipHomeOpen: return "Open Paperclip";
     default: return "Paperclip action";
   }
-}
-
-function escapeMrkdwn(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

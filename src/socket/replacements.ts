@@ -1,3 +1,5 @@
+import { mrkdwn } from "../block-kit/common.js";
+import { escapeMrkdwn, safeLine, safeText, truncateMrkdwn } from "../block-kit/text.js";
 import { ACTION_IDS } from "../constants.js";
 import type { SlackBlock, SlackMessage } from "../types.js";
 import type { InteractionActionValue, IssueInteractionRef, SlackActionResponse, SocketContext } from "./types.js";
@@ -33,8 +35,8 @@ export function replaceOriginalResponse(message: SlackMessage): SlackActionRespo
 }
 
 function oversizedCheckboxConfirmationMessage(identifier: string, issueUrl: string): SlackMessage {
-  const text = `${identifier} _This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`;
-  return { text: `${identifier}: open in Paperclip`, blocks: [{ type: "section", text: { type: "mrkdwn", text } }] };
+  const text = `${safeLine(identifier, 80)} _This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`;
+  return { text: escapeMrkdwn(`${identifier}: open in Paperclip`), blocks: [{ type: "section", text: mrkdwn(text) }] };
 }
 
 function interactionActionValue(interaction: InteractionActionValue, options: { includeCheckboxDefaults?: boolean } = {}): string {
@@ -69,11 +71,11 @@ export function interactionConfirmationPendingMessage(interaction: InteractionAc
   const details = confirmationDetails(interaction);
   const value = interactionActionValue(interaction);
   return {
-    text: `${title}: confirmation requested`,
+    text: escapeMrkdwn(`${title}: confirmation requested`),
     blocks: [
       {
         type: "section",
-        text: { type: "mrkdwn", text: `*${title}*\n*Confirmation requested*\n${prompt}${details}` },
+        text: mrkdwn(truncateMrkdwn(`*${safeLine(title, 220)}*\n*Confirmation requested*\n${safeText(prompt, 900)}${details}`, 2900)),
       },
       {
         type: "actions",
@@ -83,7 +85,7 @@ export function interactionConfirmationPendingMessage(interaction: InteractionAc
         ],
       },
       openIssueActions(issueUrl),
-      { type: "context", elements: [{ type: "mrkdwn", text: "Paperclip • human.input_needed • pending" }] },
+      { type: "context", elements: [mrkdwn("Paperclip • human.input_needed • pending")] },
     ],
   };
 }
@@ -135,14 +137,14 @@ export function interactionCheckboxConfirmationPendingMessage(
   const bodyBlocks: SlackBlock[] = [
     {
       type: "section",
-      text: { type: "mrkdwn", text: `*${title}*\n*Checkbox confirmation requested*\n${prompt}${details}\n_${checkboxBoundsLabel(minSelected, maxSelected)}_` },
+      text: mrkdwn(truncateMrkdwn(`*${safeLine(title, 220)}*\n*Checkbox confirmation requested*\n${safeText(prompt, 900)}${details}\n_${checkboxBoundsLabel(minSelected, maxSelected)}_`, 2900)),
     },
     ...(supportsInlineAccept
       ? [checkboxInputBlock(options, defaultSelectedOptionIds, minSelected === 0)]
-      : [{ type: "section" as const, text: { type: "mrkdwn" as const, text: `_This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_` } }]),
+      : [{ type: "section" as const, text: mrkdwn(`_This confirmation has more options than Slack can show inline. <${issueUrl}|Open the issue to choose them.>_`) }]),
   ];
   return {
-    text: `${title}: checkbox confirmation requested`,
+    text: escapeMrkdwn(`${title}: checkbox confirmation requested`),
     blocks: [
       ...bodyBlocks,
       ...(supportsInlineAccept ? [{
@@ -152,7 +154,7 @@ export function interactionCheckboxConfirmationPendingMessage(
           slackButton(actionValue.rejectLabel ?? "Reject", ACTION_IDS.interactionRejectStart, value, "danger"),
         ],
       }, openIssueActions(issueUrl)] : []),
-      { type: "context", elements: [{ type: "mrkdwn", text: "Paperclip • human.input_needed • pending" }] },
+      { type: "context", elements: [mrkdwn("Paperclip • human.input_needed • pending")] },
     ],
   };
 }
@@ -163,11 +165,11 @@ export function interactionConfirmationDeclineMessage(interaction: InteractionAc
   const details = confirmationDetails(interaction);
   const value = interactionActionValue(interaction);
   return {
-    text: `${title}: decline notes needed`,
+    text: escapeMrkdwn(`${title}: decline notes needed`),
     blocks: [
       {
         type: "section",
-        text: { type: "mrkdwn", text: `*${title}*\n*Send back with notes*\n${prompt}${details}` },
+        text: mrkdwn(truncateMrkdwn(`*${safeLine(title, 220)}*\n*Send back with notes*\n${safeText(prompt, 900)}${details}`, 2900)),
       },
       {
         type: "input",
@@ -190,14 +192,14 @@ export function interactionConfirmationDeclineMessage(interaction: InteractionAc
         ],
       },
       openIssueActions(issueUrl),
-      { type: "context", elements: [{ type: "mrkdwn", text: "Paperclip • human.input_needed • send-back notes" }] },
+      { type: "context", elements: [mrkdwn("Paperclip • human.input_needed • send-back notes")] },
     ],
   };
 }
 
 function confirmationDetails(interaction: InteractionActionValue): string {
-  const summary = interaction.summary ? `\n_${interaction.summary}_` : "";
-  const details = interaction.detailsMarkdown ? `\n>${interaction.detailsMarkdown.replace(/\n/g, "\n>")}` : "";
+  const summary = interaction.summary ? `\n_${safeText(interaction.summary, 450)}_` : "";
+  const details = interaction.detailsMarkdown ? `\n>${safeText(interaction.detailsMarkdown, 900).replace(/\n/g, "\n>")}` : "";
   return `${summary}${details}`;
 }
 
@@ -324,10 +326,10 @@ function confirmationStatusTitle(status: string): string {
 export function interactionConfirmationResolvedMessage(title: string, status: string, issueUrl: string): SlackMessage {
   const label = confirmationReceiptLabel(status);
   return {
-    text: `${label}: ${title}`,
+    text: escapeMrkdwn(`${label}: ${title}`),
     blocks: [{
       type: "section",
-      text: { type: "mrkdwn", text: `${label} · <${issueUrl}|View in Paperclip>\n${truncateSlackText(title, 220)}` },
+      text: mrkdwn(`${escapeMrkdwn(label)} · <${issueUrl}|View in Paperclip>\n${safeLine(title, 220)}`),
     }],
   };
 }
@@ -347,19 +349,19 @@ function truncateSlackText(text: string, maxLength: number): string {
 
 export function interactionResolvedMessage(title: string, statusTitle: string, detail: string, issueUrl: string): SlackMessage {
   return {
-    text: `${title}: ${statusTitle}`,
+    text: escapeMrkdwn(`${title}: ${statusTitle}`),
     blocks: [
       {
         type: "section",
-        text: { type: "mrkdwn", text: `*${title}*\n:white_check_mark: ${statusTitle}.` },
+        text: mrkdwn(`*${safeLine(title, 220)}*\n:white_check_mark: ${safeLine(statusTitle, 120)}.`),
       },
       {
         type: "section",
-        text: { type: "mrkdwn", text: detail },
+        text: mrkdwn(truncateMrkdwn(escapeMrkdwn(detail), 2900)),
       },
       {
         type: "context",
-        elements: [{ type: "mrkdwn", text: "Paperclip • human.input_needed • resolved" }],
+        elements: [mrkdwn("Paperclip • human.input_needed • resolved")],
       },
       {
         type: "actions",
@@ -387,19 +389,19 @@ export async function fetchResolvedInteractionMessage(
 export function interactionAnsweredMessage(title: string, summaryMarkdown: string, issueUrl: string): SlackMessage {
   const cleanSummary = summaryMarkdown.trim() || "Answered in Paperclip.";
   return {
-    text: `${title}: answered`,
+    text: escapeMrkdwn(`${title}: answered`),
     blocks: [
       {
         type: "section",
-        text: { type: "mrkdwn", text: `*${title}*\n:white_check_mark: Answer recorded in Paperclip.` },
+        text: mrkdwn(`*${safeLine(title, 220)}*\n:white_check_mark: Answer recorded in Paperclip.`),
       },
       {
         type: "section",
-        text: { type: "mrkdwn", text: `*Submitted summary*\n${cleanSummary}` },
+        text: mrkdwn(truncateMrkdwn(`*Submitted summary*\n${escapeMrkdwn(cleanSummary)}`, 2900)),
       },
       {
         type: "context",
-        elements: [{ type: "mrkdwn", text: "Paperclip • human.input_needed • answered" }],
+        elements: [mrkdwn("Paperclip • human.input_needed • answered")],
       },
       {
         type: "actions",
