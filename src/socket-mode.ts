@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { LogLevel, SocketModeClient } from "@slack/socket-mode";
 import { ACTION_IDS } from "./constants.js";
 import { classifyHostError } from "./host-errors.js";
+import { socketSafeContext } from "./safe-context.js";
 import { respondToInteraction } from "./slack-api.js";
 import { renderInteractionAck } from "./slack-control.js";
 import type { SlackNotificationsConfig } from "./types.js";
@@ -12,6 +14,11 @@ import type { SlackActionResponse, SlackActionResult, SocketContext, SocketEnvel
 import { stringField } from "./socket/utils.js";
 
 export type { SocketModeRuntime } from "./socket/types.js";
+
+// Captured at module load, outside any host invocation. The socket is often started from
+// onConfigChanged, whose invocation id would otherwise follow every later click (AsyncLocalStorage)
+// and be refused by the host as expired the moment onConfigChanged returned.
+const outsideInvocation = AsyncLocalStorage.snapshot();
 
 const QUIET_LINK_ACTION_IDS = new Set<string>([
   ACTION_IDS.approvalOpen,
@@ -42,7 +49,8 @@ export async function startSlackSocketMode(
     ctx.logger.error("Slack Socket Mode error", { error: error.message });
   });
 
-  const processEnvelope = async (envelope: SocketEnvelope) => {
+  const handlerCtx = socketSafeContext(ctx);
+  const handleEnvelope = async (envelope: SocketEnvelope) => {
     try {
       await envelope.ack?.();
     } catch (error) {
@@ -50,7 +58,7 @@ export async function startSlackSocketMode(
     }
 
     try {
-      await handleSocketEnvelope(ctx, config, botToken, envelope);
+      await handleSocketEnvelope(handlerCtx, config, botToken, envelope);
     } catch (error) {
       const errorKind = classifyHostError(error);
       ctx.logger.error("Slack Socket Mode envelope handler failed", { error_kind: errorKind, error: error instanceof Error ? error.message : String(error), type: envelope.type });
@@ -59,6 +67,8 @@ export async function startSlackSocketMode(
       });
     }
   };
+
+  const processEnvelope = (envelope: SocketEnvelope) => outsideInvocation(handleEnvelope, envelope);
 
   client.on("slack_event", processEnvelope);
   client.on("slash_commands", processEnvelope);

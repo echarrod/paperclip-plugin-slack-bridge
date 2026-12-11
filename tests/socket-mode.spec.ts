@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTION_IDS } from "../src/constants.js";
 import { resetHostCallFailureSuppression } from "../src/host-errors.js";
@@ -103,6 +104,50 @@ describe("Slack Socket Mode ingress", () => {
     expect(ack).toHaveBeenCalledTimes(1);
     expect(slackApiMock.postMessage).toHaveBeenCalledTimes(1);
     expect(calls).toEqual(["ack", "postMessage"]);
+  });
+
+  it.each([
+    [ACTION_IDS.approvalApprove, "approve"],
+    [ACTION_IDS.approvalDeny, "reject"],
+  ])("records %s when the host refuses every metric", async (actionId, route) => {
+    vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ id: "approval-1", status: "rejected" }), { status: 200 }));
+    const { startSlackSocketMode } = await import("../src/socket-mode.js");
+    const ctx = {
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+      http: { fetch: vi.fn() },
+      metrics: { write: vi.fn(async () => { throw new Error("Missing or unknown invocation scope"); }) },
+    } as any;
+
+    await startSlackSocketMode(ctx, config, "test-bot-token", "test-app-token");
+    await socketMock.instances[0].handlers.get("interactive")?.({
+      type: "interactive",
+      ack: vi.fn(async () => undefined),
+      body: { response_url: "https://slack.example/response", trigger_id: `refused-${route}`, actions: [{ action_id: actionId, value: "approval-1" }] },
+    });
+
+    expect(fetch).toHaveBeenCalledWith(`http://127.0.0.1:3100/api/approvals/approval-1/${route}`, expect.objectContaining({ method: "POST" }));
+    expect((slackApiMock.respondToInteraction.mock.calls as unknown[][]).at(-1)?.[3]).toEqual(expect.objectContaining({ replaceOriginal: true }));
+    expect(ctx.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("handles envelopes outside the invocation the socket was started in", async () => {
+    // Stands in for the SDK's invocation storage: anything it holds is sent to the host as the invocation id.
+    const invocation = new AsyncLocalStorage<string>();
+    const { startSlackSocketMode } = await import("../src/socket-mode.js");
+    const seen: Array<string | undefined> = [];
+    const ctx = {
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+      http: { fetch: vi.fn() },
+      metrics: { write: vi.fn(async () => { seen.push(invocation.getStore()); }) },
+    } as any;
+
+    await invocation.run("config-changed", () => startSlackSocketMode(ctx, config, "test-bot-token", "test-app-token"));
+    await invocation.run("config-changed", async () => {
+      await socketMock.instances[0].handlers.get("interactive")?.({ type: "interactive", body: {} });
+    });
+
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((id) => id === undefined)).toBe(true);
   });
 
   it("posts approval button actions to Paperclip and replaces the Slack card with read-only state", async () => {
