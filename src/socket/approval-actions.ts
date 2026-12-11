@@ -38,6 +38,8 @@ export async function handleApprovalAction(
     const stale = await fetchCurrentApprovalReplacement(ctx, baseUrl, headers, approvalIdValue, approval.companyPrefix, approvalUrl);
     if (stale) return stale;
 
+    // Same message as a thrown failure: the host's bridge check pages on it.
+    ctx.logger.warn("Slack approval action failed", { actionId, approvalId: approvalIdValue, error: `HTTP ${response.status}` });
     return simpleMessage(
       `${label} failed`,
       `Paperclip returned HTTP ${response.status} for approval \`${approvalIdValue}\`. Open Paperclip to finish it manually.`,

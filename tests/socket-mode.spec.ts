@@ -130,6 +130,24 @@ describe("Slack Socket Mode ingress", () => {
     expect(ctx.logger.error).not.toHaveBeenCalled();
   });
 
+  it("logs a click Paperclip refuses, so the host check can see it", async () => {
+    vi.mocked(fetch).mockImplementation(async () => new Response("{}", { status: 401 }));
+    const { startSlackSocketMode } = await import("../src/socket-mode.js");
+    const ctx = {
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+      http: { fetch: vi.fn() },
+      metrics: { write: vi.fn(async () => undefined) },
+    } as any;
+
+    await startSlackSocketMode(ctx, config, "test-bot-token", "test-app-token");
+    await socketMock.instances[0].handlers.get("interactive")?.({
+      type: "interactive",
+      body: { response_url: "https://slack.example/response", trigger_id: "refused-401", actions: [{ action_id: ACTION_IDS.approvalDeny, value: "approval-1" }] },
+    });
+
+    expect(ctx.logger.warn).toHaveBeenCalledWith("Slack approval action failed", expect.objectContaining({ error: "HTTP 401" }));
+  });
+
   it("handles envelopes outside the invocation the socket was started in", async () => {
     // Stands in for the SDK's invocation storage: anything it holds is sent to the host as the invocation id.
     const invocation = new AsyncLocalStorage<string>();
