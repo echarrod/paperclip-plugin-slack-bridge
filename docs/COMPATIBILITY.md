@@ -7,7 +7,7 @@ Paperclip core releases frequently and does not guarantee plugin-contract stabil
 | Surface | Where we use it | Breaks when core changes… |
 |---|---|---|
 | `definePlugin` lifecycle (`setup`, `onConfigChanged`, `onValidateConfig`, `onHealth`, `onShutdown`) | `src/worker.ts` | hook signatures or call semantics |
-| `PluginContext` clients: `ctx.events`, `ctx.jobs`, `ctx.config`, `ctx.secrets`, `ctx.state`, `ctx.issues`, `ctx.companies`, `ctx.metrics`, `ctx.logger` | throughout `src/` | client method shapes or behavior |
+| `PluginContext` clients: `ctx.events`, `ctx.jobs`, `ctx.config`, `ctx.secrets`, `ctx.state`, `ctx.issues`, `ctx.metrics`, `ctx.logger` | throughout `src/` | client method shapes or behavior |
 | Manifest schema (`PaperclipPluginManifestV1`) + `apiVersion` | `src/manifest.ts` | schema fields, capability names, `PLUGIN_API_VERSION` bump |
 | Event names (`approval.created`, `approval.decided`, `agent.run.*`, `issue.*`) | `src/worker.ts` subscriptions | `PluginEventType` renames/removals |
 | Worker RPC protocol (`runWorker`, host↔worker framing) | build-time (SDK bundled into `dist/worker.js`) | protocol revisions in core's worker manager |

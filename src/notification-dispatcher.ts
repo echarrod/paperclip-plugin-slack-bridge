@@ -89,8 +89,8 @@ export async function dispatchPaperclipEvent(
   }
   if ((stateMode === "persistent" || stateMode === "best-effort-persistent") && notification.issueId && usesIssueThread(notification) && result.ts) {
     const now = new Date().toISOString();
-    const existing = await getIssueThreadBestEffort(ctx, notification.issueId, stateMode);
-    await setIssueThreadBestEffort(ctx, notification.issueId, {
+    const existing = await getIssueThreadBestEffort(ctx, notification.companyId, notification.issueId, stateMode);
+    await setIssueThreadBestEffort(ctx, notification.companyId, notification.issueId, {
       channelId: destination.channelId,
       threadTs: destination.threadTs ?? existing?.threadTs ?? result.ts,
       rootMessageTs: existing?.rootMessageTs ?? destination.threadTs ?? result.ts,
@@ -214,7 +214,7 @@ async function resolveDispatchDestination(
   stateMode: DispatchStateMode,
 ) {
   if (stateMode === "memory") return resolveConfiguredDestination(notification, config);
-  if (stateMode === "persistent") return resolveDestination(ctx, notification, config);
+  if (stateMode === "persistent") return resolveDestination(ctx, notification, config, { legacy: true });
   try {
     return await resolveDestination(ctx, notification, config);
   } catch (error) {
@@ -226,12 +226,13 @@ async function resolveDispatchDestination(
 
 async function getIssueThreadBestEffort(
   ctx: Pick<PluginContext, "state" | "metrics" | "logger">,
+  companyId: string,
   issueId: string,
   stateMode: DispatchStateMode,
 ): Promise<SlackThreadRef | null> {
   if (stateMode === "memory") return null;
   try {
-    return await getIssueThread(ctx, issueId);
+    return await getIssueThread(ctx, companyId, issueId, { legacy: stateMode === "persistent" });
   } catch (error) {
     const errorKind = recordHostCallFailure(ctx, dispatchSurface(stateMode), "state.get", error);
     ctx.logger.warn("Slack issue thread state lookup failed", { issueId, error_kind: errorKind, error: error instanceof Error ? error.message : String(error) });
@@ -242,13 +243,14 @@ async function getIssueThreadBestEffort(
 
 async function setIssueThreadBestEffort(
   ctx: Pick<PluginContext, "state" | "metrics" | "logger">,
+  companyId: string,
   issueId: string,
   ref: SlackThreadRef,
   stateMode: DispatchStateMode,
 ): Promise<void> {
   if (stateMode === "memory") return;
   try {
-    await setIssueThread(ctx, issueId, ref);
+    await setIssueThread(ctx, companyId, issueId, ref);
   } catch (error) {
     const errorKind = recordHostCallFailure(ctx, dispatchSurface(stateMode), "state.set", error);
     ctx.logger.warn("Slack issue thread state write failed", { issueId, error_kind: errorKind, error: error instanceof Error ? error.message : String(error) });

@@ -23,9 +23,10 @@ export async function resolveDestination(
   ctx: Pick<PluginContext, "state">,
   notification: NormalizedNotification,
   config: SlackNotificationsConfig,
+  options: { legacy?: boolean } = {},
 ): Promise<Destination | null> {
   if (notification.issueId && usesIssueThread(notification)) {
-    const linked = await getIssueThread(ctx, notification.issueId);
+    const linked = await getIssueThread(ctx, notification.companyId, notification.issueId, options);
     if (linked) return { channelId: linked.channelId, threadTs: linked.threadTs, reason: "linked-thread" };
   }
 

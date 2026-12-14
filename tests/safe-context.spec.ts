@@ -26,7 +26,7 @@ describe("outsideInvocationContext", () => {
     const response = await outsideInvocationContext(ctx).http.fetch("https://slack.example/response", { method: "POST" });
 
     expect(await response.text()).toBe("ok");
-    expect(fetch).toHaveBeenCalledWith("https://slack.example/response", { method: "POST" });
+    expect(fetch).toHaveBeenCalledWith("https://slack.example/response", { method: "POST", signal: expect.any(AbortSignal) });
     expect(ctx.http.fetch).not.toHaveBeenCalled();
   });
 });

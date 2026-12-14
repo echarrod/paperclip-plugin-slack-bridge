@@ -43,7 +43,7 @@ flowchart LR
     POLL -->|direct local fetch - enrichment reads| API
 ```
 
-Key asymmetry: generic outbound HTTP (Slack Web API) goes through `ctx.http.fetch`, which the host sandboxes. Calls to the Paperclip API itself use process-local `fetch`, because the host's outbound HTTP client deliberately blocks loopback/private addresses and the Paperclip API is typically a local address.
+Key asymmetry: generic outbound HTTP (Slack Web API) goes through `ctx.http.fetch`, which the host sandboxes, on the `ctx.events` path. The poll job and Socket Mode handlers run outside any host invocation, where core refuses calls that name no company, so they use process-local `fetch` for Slack and write metrics as `Slack metric <name>` log lines (`src/safe-context.ts`). Calls to the Paperclip API itself use process-local `fetch`, because the host's outbound HTTP client deliberately blocks loopback/private addresses and the Paperclip API is typically a local address.
 
 ## HITL approval flow
 
@@ -79,15 +79,15 @@ When the approval is decided **outside** Slack (in the Paperclip UI, or by anoth
 | Interface | Protocol | Direction | Auth | Breaks if changed |
 |---|---|---|---|---|
 | Slack Socket Mode | WebSocket (`@slack/socket-mode`) | Slack → worker | App-level token (`xapp-`, `connections:write`) | All ingress: slash commands, app events, button interactions stop arriving |
-| Slack Web API (`chat.postMessage`, `chat.update`) | HTTPS via `ctx.http.fetch`, retry w/ backoff | Worker → Slack | Bot token (`xoxb-`) | No notifications can be posted or edited |
-| Slack `response_url` posts | HTTPS via `ctx.http.fetch` | Worker → Slack | None (URL-scoped, short-lived) | In-place card replacement after interactions fails; Paperclip write still succeeds |
+| Slack Web API (`chat.postMessage`, `chat.update`) | HTTPS, retry w/ backoff (`ctx.http.fetch` on events; direct `fetch` from job and Socket Mode) | Worker → Slack | Bot token (`xoxb-`) | No notifications can be posted or edited |
+| Slack `response_url` posts | HTTPS, process-local `fetch` | Worker → Slack | None (URL-scoped, short-lived) | In-place card replacement after interactions fails; Paperclip write still succeeds |
 | `ctx.events` subscriptions | SDK RPC | Paperclip → worker | Plugin capability `events.subscribe` | Event-driven notifications (approvals, runs, issue updates) stop |
 | `ctx.jobs` (`human-loop-poll`, `*/1 * * * *`) | SDK RPC | Paperclip → worker | Capability `jobs.schedule` | HITL reconciliation stops; interactions without native events go unnoticed |
 | `ctx.config` / `onConfigChanged` / `onValidateConfig` | SDK RPC | Bidirectional | Host-managed | Token/channel routing config unavailable; Socket Mode cannot start |
 | `ctx.secrets.resolve` | SDK RPC | Worker → Paperclip | Host-managed secret refs | Token refs (`slackBotTokenRef`/`slackAppTokenRef`) cannot resolve |
 | `ctx.state` | SDK RPC | Worker → Paperclip | Capabilities `plugin.state.read/write` | Cross-restart dedupe and issue→thread routing degrade to in-memory |
-| `ctx.metrics` / `ctx.activity` | SDK RPC | Worker → Paperclip | Capabilities `metrics.write`, `activity.log.write` | Observability only; no functional loss |
-| Paperclip HTTP API reads (`/api/companies`, `.../issues`, `/api/approvals/:id`, `.../issues`, `/api/issues/:id/interactions`, `.../agents`) | HTTPS/HTTP, process-local `fetch` | Worker → Paperclip API | Optional Bearer `paperclipApiToken` | Poller and approval-card enrichment fail; fallback cards are sparse |
+| `ctx.metrics` / `ctx.activity` | SDK RPC | Worker → Paperclip | Capabilities `metrics.write`, `activity.log.write` | Observability only; no functional loss. Metrics from the job and Socket Mode are log lines instead |
+| Paperclip HTTP API reads (`/api/companies`, `.../issues`, `/api/approvals/:id`, `.../issues`, `/api/issues/:id/interactions`, `.../agents`) | HTTPS/HTTP, process-local `fetch` | Worker → Paperclip API | Bearer `paperclipApiToken` (a board key on an authenticated instance; slash commands need it for `/api/companies`) | Poller, slash commands and approval-card enrichment fail; fallback cards are sparse |
 | Paperclip HTTP API writes (`POST /api/approvals/:id/{approve,reject,request-revision}`, interaction resolve endpoints) | HTTPS/HTTP, process-local `fetch` | Worker → Paperclip API | Optional Bearer `paperclipApiToken` | Slack buttons can no longer decide approvals/answer interactions |
 
 ## Module map

@@ -110,7 +110,7 @@ describe("dispatchPaperclipEvent", () => {
     expect(result).toMatchObject({ posted: true, channelId: "C-approvals", ts: "123.456" });
     expect(result.threadTs).toBeUndefined();
     expect(slackApiMock.postMessage).toHaveBeenCalledWith(expect.anything(), "xoxb-redacted", "C-approvals", expect.anything(), undefined);
-    const issueThreadCalls = [...context.state.get.mock.calls, ...context.state.set.mock.calls].filter(([scope]: [{ scopeKind: string }]) => scope.scopeKind === "issue");
+    const issueThreadCalls = [...context.state.get.mock.calls, ...context.state.set.mock.calls].filter(([scope]: [{ stateKey?: string }]) => scope.stateKey?.startsWith("issue."));
     expect(issueThreadCalls).toEqual([]);
   });
 
@@ -132,8 +132,33 @@ describe("dispatchPaperclipEvent", () => {
     const result = await dispatchPaperclipEvent(context, "xoxb-redacted", config, event);
 
     expect(result.posted).toBe(true);
-    const threadWrite = context.state.set.mock.calls.find(([scope]: [{ scopeKind: string }]) => scope.scopeKind === "issue");
+    const threadWrite = context.state.set.mock.calls.find(([scope]: [{ stateKey?: string }]) => scope.stateKey?.startsWith("issue."));
+    expect(threadWrite?.[0]).toMatchObject({ scopeKind: "company" });
     expect(threadWrite?.[1]).toMatchObject({ channelId: "C0000000000", threadTs: "123.456", lastCardTs: "123.456" });
+  });
+
+  it.each([
+    ["persistent", "100.1"],
+    ["best-effort-persistent", undefined],
+  ] as const)("reads a pre-hive.4 issue-scoped thread only inside an invocation (%s)", async (stateMode, threadTs) => {
+    const anchor = { channelId: "C-thread", threadTs: "100.1", createdAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-01T00:00:00.000Z" };
+    const context = ctx({
+      state: {
+        get: vi.fn(async ({ scopeKind, namespace }: { scopeKind: string; namespace: string }) => (scopeKind === "issue" && namespace === "threads" ? anchor : null)),
+        set: vi.fn(async () => undefined),
+      },
+    });
+    const event = {
+      ...approvalEvent(`issue-legacy-${stateMode}`),
+      eventType: HUMAN_INPUT_EVENT_TYPE,
+      entityType: "issue",
+      entityId: "issue-legacy",
+      payload: { issueId: "issue-legacy", title: "Needs input" },
+    } as PluginEvent;
+
+    const result = await dispatchPaperclipEvent(context, "xoxb-redacted", config, event, { stateMode });
+
+    expect(result.threadTs).toBe(threadTs);
   });
 
   it("dedupes memory-mode events within the worker process", async () => {

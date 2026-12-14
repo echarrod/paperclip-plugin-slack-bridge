@@ -2,19 +2,23 @@ import type { PluginContext } from "@paperclipai/plugin-sdk";
 import { STATE_KEYS, STATE_NAMESPACES } from "./constants.js";
 import type { SlackMessageRef, SlackThreadRef } from "./types.js";
 
-export async function getIssueThread(ctx: Pick<PluginContext, "state">, issueId: string): Promise<SlackThreadRef | null> {
-  const value = await ctx.state.get({
-    scopeKind: "issue",
-    scopeId: issueId,
-    namespace: STATE_NAMESPACES.threads,
-    stateKey: STATE_KEYS.issueThread(issueId),
-  });
-  return isThreadRef(value) ? value : null;
+/**
+ * Company-scoped, because the host refuses issue-scoped state from the poll job while an invocation is
+ * active. `legacy` also reads the issue-scoped key used before 0.1.1-hive.4; only pass it inside an
+ * invocation.
+ */
+export async function getIssueThread(ctx: Pick<PluginContext, "state">, companyId: string, issueId: string, options: { legacy?: boolean } = {}): Promise<SlackThreadRef | null> {
+  const key = { namespace: STATE_NAMESPACES.threads, stateKey: STATE_KEYS.issueThread(issueId) };
+  const value = await ctx.state.get({ scopeKind: "company", scopeId: companyId, ...key });
+  if (isThreadRef(value)) return value;
+  if (!options.legacy) return null;
+  const old = await ctx.state.get({ scopeKind: "issue", scopeId: issueId, ...key });
+  return isThreadRef(old) ? old : null;
 }
 
-export async function setIssueThread(ctx: Pick<PluginContext, "state">, issueId: string, ref: SlackThreadRef): Promise<void> {
+export async function setIssueThread(ctx: Pick<PluginContext, "state">, companyId: string, issueId: string, ref: SlackThreadRef): Promise<void> {
   await ctx.state.set(
-    { scopeKind: "issue", scopeId: issueId, namespace: STATE_NAMESPACES.threads, stateKey: STATE_KEYS.issueThread(issueId) },
+    { scopeKind: "company", scopeId: companyId, namespace: STATE_NAMESPACES.threads, stateKey: STATE_KEYS.issueThread(issueId) },
     ref,
   );
 }
