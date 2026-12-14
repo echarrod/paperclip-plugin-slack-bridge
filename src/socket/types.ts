@@ -1,10 +1,10 @@
 import type { PluginContext } from "@paperclipai/plugin-sdk";
 import type { SlackMessage } from "../types.js";
 
-// Socket Mode needs companies/issues/state plus logging/http/metrics. The concrete
+// Socket Mode needs issues/state plus logging/http/metrics. The concrete
 // object passed from worker.ts is the full PluginContext; this narrower shape keeps
 // command helpers honest while still allowing safe write commands.
-export type SocketContext = Pick<PluginContext, "logger" | "http" | "metrics" | "companies" | "issues" | "state">;
+export type SocketContext = Pick<PluginContext, "logger" | "http" | "metrics" | "issues" | "state">;
 
 export interface SocketModeRuntime {
   connected: boolean;

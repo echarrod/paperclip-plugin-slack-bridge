@@ -1,5 +1,6 @@
 import { DEFAULT_PAPERCLIP_BASE_URL, PLUGIN_ID } from "../constants.js";
 import { hostErrorText, recordHostCallFailure, type HostCallSurface } from "../host-errors.js";
+import { fetchCompanies } from "../human-loop-poller.js";
 import { postMessage, respondToInteraction } from "../slack-api.js";
 import { parsePaperclipCommand, renderCommandResponse, type RuntimeCommandData, type RuntimeCommandResult, type RuntimeCompanySummary, type RuntimeIssueSummary, type RuntimeStatusSummary } from "../slack-control.js";
 import type { SlackNotificationsConfig } from "../types.js";
@@ -80,8 +81,8 @@ async function buildCommandMessage(
 async function collectCommandData(ctx: SocketContext, config: SlackNotificationsConfig, command: ReturnType<typeof parsePaperclipCommand>, commandContext: CommandContext): Promise<RuntimeCommandData> {
   const surface = commandSurface(commandContext);
   switch (command.name) {
-    case "status": return { status: await collectRuntimeStatusSummary(ctx, surface) };
-    case "companies": return { companies: await collectCompaniesSummary(ctx, surface) };
+    case "status": return { status: await collectRuntimeStatusSummary(ctx, config, surface) };
+    case "companies": return { companies: await collectCompaniesSummary(ctx, config, surface) };
     case "issues": return { issues: await collectIssuesSummary(ctx, config, command.args, surface) };
     case "issue": return { issue: await collectIssueDetail(ctx, config, command.args, surface) };
     case "create": return { create: await createIssueFromCommand(ctx, config, command.args, surface) };
@@ -94,13 +95,12 @@ function commandSurface(commandContext: CommandContext): HostCallSurface {
   return commandContext.source === "slash" ? "slash_command" : "app_mention";
 }
 
-async function collectRuntimeStatusSummary(ctx: SocketContext, surface: HostCallSurface): Promise<RuntimeStatusSummary> {
+async function collectRuntimeStatusSummary(ctx: SocketContext, config: SlackNotificationsConfig, surface: HostCallSurface): Promise<RuntimeStatusSummary> {
   try {
-    const companies = await ctx.companies.list({ limit: 6 });
+    const companies = (await fetchCompanies(ctx, config)).slice(0, 6);
     return {
       visibleCompanyCount: companies.length,
-      companyLabels: companies.slice(0, 5).map((company) => {
-        const record = company as unknown as Record<string, unknown>;
+      companyLabels: companies.slice(0, 5).map((record) => {
         const prefix = stringField(record.issuePrefix);
         const name = stringField(record.name) ?? stringField(record.id) ?? "company";
         return prefix ? `${name} (${prefix})` : name;
@@ -113,9 +113,9 @@ async function collectRuntimeStatusSummary(ctx: SocketContext, surface: HostCall
   }
 }
 
-async function collectCompaniesSummary(ctx: SocketContext, surface: HostCallSurface): Promise<{ companies: RuntimeCompanySummary[]; total?: number; note?: string }> {
+async function collectCompaniesSummary(ctx: SocketContext, config: SlackNotificationsConfig, surface: HostCallSurface): Promise<{ companies: RuntimeCompanySummary[]; total?: number; note?: string }> {
   try {
-    const companies = await listCompanies(ctx, 25);
+    const companies = await listCompanies(ctx, config, 25);
     return { companies: companies.slice(0, 20), total: companies.length };
   } catch (error) {
     const errorKind = recordHostCallFailure(ctx, surface, "companies.list", error);
@@ -132,7 +132,7 @@ async function collectIssuesSummary(
 ): Promise<{ company?: RuntimeCompanySummary; issues: RuntimeIssueSummary[]; query?: string; note?: string }> {
   let companies: RuntimeCompanySummary[];
   try {
-    companies = await listCompanies(ctx, 50);
+    companies = await listCompanies(ctx, config, 50);
   } catch (error) {
     const errorKind = recordHostCallFailure(ctx, surface, "companies.list", error);
     ctx.logger.warn("Failed to resolve Paperclip company for issues command", { error_kind: errorKind, error: error instanceof Error ? error.message : String(error) });
@@ -145,7 +145,7 @@ async function collectIssuesSummary(
       query: query || config.defaultCompanyId,
       note: companies.length
         ? `I couldn't determine which company to use. Try one of: ${companies.slice(0, 8).map((c) => c.issuePrefix ?? c.name).join(", ")}.`
-        : "No visible companies were returned by the Paperclip SDK.",
+        : "No visible companies were returned by Paperclip.",
     };
   }
 
@@ -180,7 +180,7 @@ async function collectIssueDetail(
 async function createIssueFromCommand(ctx: SocketContext, config: SlackNotificationsConfig, args: string, surface: HostCallSurface): Promise<RuntimeCommandResult> {
   let companies: RuntimeCompanySummary[];
   try {
-    companies = await listCompanies(ctx, 50);
+    companies = await listCompanies(ctx, config, 50);
   } catch (error) {
     const errorKind = recordHostCallFailure(ctx, surface, "companies.list", error);
     ctx.logger.warn("Failed to resolve Paperclip company for create command", { error_kind: errorKind, error: error instanceof Error ? error.message : String(error) });
@@ -245,7 +245,7 @@ async function resolveIssue(ctx: SocketContext, config: SlackNotificationsConfig
   if (!query) return { note: "Usage: `/paperclip issue <company-prefix-and-key-or-id>`." };
   let companies: RuntimeCompanySummary[];
   try {
-    companies = await listCompanies(ctx, 80);
+    companies = await listCompanies(ctx, config, 80);
   } catch (error) {
     const errorKind = recordHostCallFailure(ctx, surface, "companies.list", error);
     ctx.logger.warn("Failed to resolve Paperclip company for issue command", { error_kind: errorKind, error: error instanceof Error ? error.message : String(error) });
@@ -274,9 +274,9 @@ async function resolveIssue(ctx: SocketContext, config: SlackNotificationsConfig
   }
 }
 
-async function listCompanies(ctx: SocketContext, limit: number): Promise<RuntimeCompanySummary[]> {
-  const companies = await ctx.companies.list({ limit });
-  return companies.map(toCompanySummary);
+async function listCompanies(ctx: SocketContext, config: SlackNotificationsConfig, limit: number): Promise<RuntimeCompanySummary[]> {
+  const companies = await fetchCompanies(ctx, config);
+  return companies.slice(0, limit).map(toCompanySummary);
 }
 
 function resolveCompany(companies: RuntimeCompanySummary[], query: string, defaultCompanyId?: string): RuntimeCompanySummary | undefined {

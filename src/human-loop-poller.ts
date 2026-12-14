@@ -301,6 +301,11 @@ async function listCompanies(ctx: PollContext, config: SlackNotificationsConfig)
   if (config.defaultCompanyId) {
     return [{ id: config.defaultCompanyId, name: config.defaultCompanyId }];
   }
+  return fetchCompanies(ctx, config);
+}
+
+/** Read over REST: `ctx.companies.list` names no company, so core refuses it outside an invocation. */
+export async function fetchCompanies(ctx: ApprovalEventContext, config: SlackNotificationsConfig): Promise<Array<Record<string, unknown>>> {
   const result = await fetchJson(ctx, config, "/api/companies");
   return Array.isArray(result) ? result.filter(isRecord) : [];
 }

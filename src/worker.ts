@@ -2,6 +2,7 @@ import { definePlugin, runWorker, type PluginContext, type PluginEvent } from "@
 import { classifyHostError, recordHostCallFailure, type HostCallMethod, type HostErrorKind } from "./host-errors.js";
 import { dispatchPaperclipEvent } from "./notification-dispatcher.js";
 import { approvalEventFromApi, failureSourceFor, isRestFetchError, pollHumanLoopAttention, type PollFailureSource } from "./human-loop-poller.js";
+import { outsideInvocationContext } from "./safe-context.js";
 import { startSlackSocketMode, type SocketModeRuntime } from "./socket-mode.js";
 import type { RuntimeSlackCredentials, SlackNotificationsConfig } from "./types.js";
 
@@ -219,8 +220,9 @@ const plugin = definePlugin({
     }
 
     ctx.jobs.register("human-loop-poll", async () => {
-      await ensureSocketMode(ctx);
-      await runHumanLoopPoll(ctx);
+      const jobCtx = outsideInvocationContext(ctx);
+      await ensureSocketMode(jobCtx);
+      await runHumanLoopPoll(jobCtx);
     });
   },
   async onConfigChanged(newConfig) {

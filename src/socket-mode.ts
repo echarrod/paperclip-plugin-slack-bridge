@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { LogLevel, SocketModeClient } from "@slack/socket-mode";
 import { ACTION_IDS } from "./constants.js";
 import { classifyHostError } from "./host-errors.js";
-import { socketSafeContext } from "./safe-context.js";
+import { outsideInvocationContext } from "./safe-context.js";
 import { respondToInteraction } from "./slack-api.js";
 import { renderInteractionAck } from "./slack-control.js";
 import type { SlackNotificationsConfig } from "./types.js";
@@ -49,7 +49,7 @@ export async function startSlackSocketMode(
     ctx.logger.error("Slack Socket Mode error", { error: error.message });
   });
 
-  const handlerCtx = socketSafeContext(ctx);
+  const handlerCtx = outsideInvocationContext(ctx);
   const handleEnvelope = async (envelope: SocketEnvelope) => {
     try {
       await envelope.ack?.();
@@ -62,9 +62,7 @@ export async function startSlackSocketMode(
     } catch (error) {
       const errorKind = classifyHostError(error);
       ctx.logger.error("Slack Socket Mode envelope handler failed", { error_kind: errorKind, error: error instanceof Error ? error.message : String(error), type: envelope.type });
-      void ctx.metrics.write("slack_socket_envelope_failed", 1, { type: envelope.type ?? "unknown", error_kind: errorKind }).catch((metricsError: unknown) => {
-        ctx.logger.warn("Failed to write Slack Socket Mode envelope failure metric", { error: metricsError instanceof Error ? metricsError.message : String(metricsError) });
-      });
+      await handlerCtx.metrics.write("slack_socket_envelope_failed", 1, { type: envelope.type ?? "unknown", error_kind: errorKind });
     }
   };
 

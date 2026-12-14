@@ -1,26 +1,32 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { socketSafeContext } from "../src/safe-context.js";
+import { outsideInvocationContext } from "../src/safe-context.js";
 
-function contextFailingWith(message: string) {
+function context() {
   return {
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
     metrics: { write: vi.fn(async () => undefined) },
-    http: { fetch: vi.fn(async () => { throw new Error(message); }) },
+    http: { fetch: vi.fn() },
   } as any;
 }
 
-describe("socketSafeContext", () => {
+describe("outsideInvocationContext", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("sends the request directly when the host refuses it for want of an invocation", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("ok")));
-    const response = await socketSafeContext(contextFailingWith("Missing or unknown invocation scope")).http.fetch("https://slack.example/response");
-    expect(await response.text()).toBe("ok");
+  it("logs a metric with its tags and asks the host for nothing", async () => {
+    const ctx = context();
+    await outsideInvocationContext(ctx).metrics.write("slack_human_loop_poll_completed", 1, { failed_companies: "0" });
+
+    expect(ctx.logger.info).toHaveBeenCalledWith("Slack metric slack_human_loop_poll_completed", { metric: "slack_human_loop_poll_completed", value: 1, failed_companies: "0" });
+    expect(ctx.metrics.write).not.toHaveBeenCalled();
   });
 
-  it("does not resend after any other failure", async () => {
-    vi.stubGlobal("fetch", vi.fn());
-    await expect(socketSafeContext(contextFailingWith("socket hang up")).http.fetch("https://slack.example/response")).rejects.toThrow("socket hang up");
-    expect(fetch).not.toHaveBeenCalled();
+  it("sends a request directly, never through the host", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("ok")));
+    const ctx = context();
+    const response = await outsideInvocationContext(ctx).http.fetch("https://slack.example/response", { method: "POST" });
+
+    expect(await response.text()).toBe("ok");
+    expect(fetch).toHaveBeenCalledWith("https://slack.example/response", { method: "POST" });
+    expect(ctx.http.fetch).not.toHaveBeenCalled();
   });
 });

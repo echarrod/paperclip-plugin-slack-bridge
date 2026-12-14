@@ -49,6 +49,21 @@ const config: SlackNotificationsConfig = {
 };
 
 const scopeDenied = new Error('Plugin "plugin-1" is not allowed to perform "companies.list": the worker referenced a missing, expired, or unknown invocation scope');
+const protoCompanies = [{ id: "company-1", name: "Proto", issuePrefix: "PRO" }];
+
+/** Commands read companies over REST; everything else keeps the default ok response. */
+function stubCompanies(companies: unknown[] | Error) {
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    if (!String(input).endsWith("/api/companies")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    if (companies instanceof Error) throw companies;
+    return new Response(JSON.stringify(companies), { status: 200 });
+  });
+}
+
+function expectMetric(ctx: { logger: { info: unknown } }, tags: Record<string, string>) {
+  expect(ctx.logger.info).toHaveBeenCalledWith("Slack metric slack_host_call_failed", expect.objectContaining(tags));
+}
+
 const capabilityDenied = new Error('Plugin "plugin-1" is missing required capability "issues.wakeup" for method "issues.requestWakeup"');
 
 function collectButtons(value: unknown): Array<Record<string, unknown>> {
@@ -156,8 +171,8 @@ describe("Slack Socket Mode ingress", () => {
     const ctx = {
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
       http: { fetch: vi.fn() },
-      metrics: { write: vi.fn(async () => { seen.push(invocation.getStore()); }) },
     } as any;
+    ctx.logger.info = vi.fn(() => { seen.push(invocation.getStore()); });
 
     await invocation.run("config-changed", () => startSlackSocketMode(ctx, config, "test-bot-token", "test-app-token"));
     await invocation.run("config-changed", async () => {
@@ -1463,6 +1478,7 @@ describe("Slack Socket Mode ingress", () => {
   });
 
   it("creates a Paperclip issue from /paperclip create", async () => {
+    stubCompanies(protoCompanies);
     const { startSlackSocketMode } = await import("../src/socket-mode.js");
     const create = vi.fn(async (input: Record<string, unknown>) => ({
       id: "issue-9",
@@ -1473,7 +1489,7 @@ describe("Slack Socket Mode ingress", () => {
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
       http: { fetch: vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) },
       metrics: { write: vi.fn(async () => undefined) },
-      companies: { list: vi.fn(async () => [{ id: "company-1", name: "Proto", issuePrefix: "PRO" }]) },
+      companies: { list: vi.fn(async () => { throw scopeDenied; }) },
       issues: { list: vi.fn(async () => []), create },
     } as any;
 
@@ -1498,68 +1514,59 @@ describe("Slack Socket Mode ingress", () => {
     expect(message).toContain("PRO-9");
   });
 
-  it("classifies scope-denied status enrichment and records a host-call metric", async () => {
+  it.each(["status", "issues PRO", "issue PRO-1"])("answers /paperclip %s when the companies read fails, and records it", async (text) => {
+    stubCompanies(new Error("ECONNREFUSED"));
     const { startSlackSocketMode } = await import("../src/socket-mode.js");
     const ctx = {
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-      http: { fetch: vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) },
-      metrics: { write: vi.fn(async () => undefined) },
-      companies: { list: vi.fn(async () => { throw scopeDenied; }) },
       issues: { list: vi.fn(async () => []) },
     } as any;
+    ctx.http = { fetch: vi.fn() };
+    ctx.metrics = { write: vi.fn() };
 
     await startSlackSocketMode(ctx, config, "test-bot-token", "test-app-token");
-    const client = socketMock.instances[0];
     const respond = vi.fn(async () => ({ ok: true }));
     slackApiMock.respondToInteraction.mockImplementationOnce(respond);
-
-    await client.handlers.get("slash_commands")?.({
+    await socketMock.instances[0].handlers.get("slash_commands")?.({
       type: "slash_commands",
       ack: vi.fn(async () => undefined),
-      body: { type: "slash_commands", text: "status", channel_id: "C0000000000", response_url: "https://hooks.slack.test/respond" },
+      body: { type: "slash_commands", text, channel_id: "C0000000000", response_url: "https://hooks.slack.test/respond" },
     });
 
-    const message = JSON.stringify(respond.mock.calls[0]);
-    expect(message).toContain("invocation-scope restriction in core");
-    expect(message).not.toContain("Runtime summary unavailable");
-    expect(ctx.metrics.write).toHaveBeenCalledWith("slack_host_call_failed", 1, expect.objectContaining({
-      surface: "slash_command",
-      method: "companies.list",
-      error_kind: "scope-denied",
-    }));
+    expect(JSON.stringify(respond.mock.calls[0])).toContain("could not be reached");
+    expectMetric(ctx, { surface: "slash_command", method: "companies.list", error_kind: "network" });
   });
 
-  it("responds to /paperclip issues when company lookup is scope-denied", async () => {
+  it.each([
+    ["status", "Proto (PRO)"],
+    ["issue PRO-1", "Fix the poller"],
+  ])("fills /paperclip %s from GET /api/companies, never ctx.companies.list", async (text, expected) => {
+    stubCompanies(protoCompanies);
     const { startSlackSocketMode } = await import("../src/socket-mode.js");
+    const issue = { id: "issue-1", identifier: "PRO-1", title: "Fix the poller" };
     const ctx = {
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-      http: { fetch: vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) },
-      metrics: { write: vi.fn(async () => undefined) },
+      http: { fetch: vi.fn() },
+      metrics: { write: vi.fn() },
       companies: { list: vi.fn(async () => { throw scopeDenied; }) },
-      issues: { list: vi.fn(async () => []) },
+      issues: { list: vi.fn(async () => [issue]), get: vi.fn(async () => issue) },
     } as any;
 
     await startSlackSocketMode(ctx, config, "test-bot-token", "test-app-token");
-    const client = socketMock.instances[0];
     const respond = vi.fn(async () => ({ ok: true }));
     slackApiMock.respondToInteraction.mockImplementationOnce(respond);
-
-    await client.handlers.get("slash_commands")?.({
+    await socketMock.instances[0].handlers.get("slash_commands")?.({
       type: "slash_commands",
       ack: vi.fn(async () => undefined),
-      body: { type: "slash_commands", text: "issues PRO", channel_id: "C0000000000", response_url: "https://hooks.slack.test/respond" },
+      body: { type: "slash_commands", text, channel_id: "C0000000000", response_url: "https://hooks.slack.test/respond" },
     });
 
-    expect(respond).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(respond.mock.calls[0])).toContain("invocation-scope restriction in core");
-    expect(ctx.metrics.write).toHaveBeenCalledWith("slack_host_call_failed", 1, expect.objectContaining({
-      surface: "slash_command",
-      method: "companies.list",
-      error_kind: "scope-denied",
-    }));
+    expect(JSON.stringify(respond.mock.calls[0])).toContain(expected);
+    expect(ctx.companies.list).not.toHaveBeenCalled();
   });
 
   it("classifies create and wakeup host denials in Slack responses and metrics", async () => {
+    stubCompanies(protoCompanies);
     const { startSlackSocketMode } = await import("../src/socket-mode.js");
     const create = vi.fn(async () => { throw scopeDenied; });
     const requestWakeup = vi.fn(async () => { throw capabilityDenied; });
@@ -1567,7 +1574,7 @@ describe("Slack Socket Mode ingress", () => {
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
       http: { fetch: vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) },
       metrics: { write: vi.fn(async () => undefined) },
-      companies: { list: vi.fn(async () => [{ id: "company-1", name: "Proto", issuePrefix: "PRO" }]) },
+      companies: { list: vi.fn(async () => { throw scopeDenied; }) },
       issues: {
         list: vi.fn(async () => [{ id: "issue-1", identifier: "PRO-1", title: "Fix the poller" }]),
         create,
@@ -1594,26 +1601,19 @@ describe("Slack Socket Mode ingress", () => {
     const rendered = JSON.stringify(respond.mock.calls);
     expect(rendered).toContain("invocation-scope restriction in core");
     expect(rendered).toContain("missing a required gated capability");
-    expect(ctx.metrics.write).toHaveBeenCalledWith("slack_host_call_failed", 1, expect.objectContaining({
-      surface: "slash_command",
-      method: "issues.create",
-      error_kind: "scope-denied",
-    }));
-    expect(ctx.metrics.write).toHaveBeenCalledWith("slack_host_call_failed", 1, expect.objectContaining({
-      surface: "slash_command",
-      method: "issues.requestWakeup",
-      error_kind: "capability-denied",
-    }));
+    expectMetric(ctx, { surface: "slash_command", method: "issues.create", error_kind: "scope-denied" });
+    expectMetric(ctx, { surface: "slash_command", method: "issues.requestWakeup", error_kind: "capability-denied" });
   });
 
   it("queues an issue wakeup from /paperclip wakeup", async () => {
+    stubCompanies(protoCompanies);
     const { startSlackSocketMode } = await import("../src/socket-mode.js");
     const requestWakeup = vi.fn(async () => ({ queued: true, runId: "run-9" }));
     const ctx = {
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
       http: { fetch: vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) },
       metrics: { write: vi.fn(async () => undefined) },
-      companies: { list: vi.fn(async () => [{ id: "company-1", name: "Proto", issuePrefix: "PRO" }]) },
+      companies: { list: vi.fn(async () => { throw scopeDenied; }) },
       issues: {
         list: vi.fn(async () => [{ id: "issue-1", identifier: "PRO-1", title: "Fix the poller" }]),
         requestWakeup,

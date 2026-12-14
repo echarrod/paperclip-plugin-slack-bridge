@@ -125,34 +125,35 @@ describe.sequential("REST-drift health canary", () => {
     expect(health?.details?.consecutivePollFailures).toBe(0);
   });
 
-  it("attributes repeated poll metric failures to SDK RPC denial instead of REST drift", async () => {
+  it("stays healthy while the host refuses every metric", async () => {
     const sdkHarness = boot();
-    const originalMetricsWrite = sdkHarness.ctx.metrics.write;
-    let metricDenials = 0;
-    sdkHarness.ctx.metrics.write = vi.fn(async (name: string, value: number, tags?: Record<string, string>) => {
-      if (name !== "slack_host_call_failed") {
-        metricDenials += 1;
-        throw new Error('Plugin "plugin-1" is not allowed to perform "metrics.write": the worker referenced a missing, expired, or unknown invocation scope');
-      }
-      return originalMetricsWrite(name, value, tags);
-    });
+    const refused = vi.fn(async () => { throw new Error("Missing or unknown invocation scope"); });
+    sdkHarness.ctx.metrics.write = refused;
+    const info = vi.spyOn(sdkHarness.ctx.logger, "info");
     await plugin.definition.setup(sdkHarness.ctx);
     stubFetch(async (url) => {
       if (url === companiesUrl) return jsonResponse([{ id: "company-1" }]);
-      if (url.startsWith(`${baseUrl}/api/companies/`) && url.includes("/issues?")) return jsonResponse([]);
+      if (url.startsWith(`${baseUrl}/api/companies/`)) return jsonResponse([]);
       throw new Error(`Unexpected fetch ${url}`);
     });
 
-    await runPolls(sdkHarness, 3, true);
+    await runPolls(sdkHarness, 3);
 
-    expect(metricDenials).toBe(3);
+    expect(refused).not.toHaveBeenCalled();
     const health = await plugin.definition.onHealth?.();
-    expect(health?.status).toBe("degraded");
-    expect(health?.message).toContain("SDK RPC scope denial");
-    expect(health?.message).not.toContain("possible Paperclip REST API drift");
-    expect(health?.details?.consecutivePollFailures).toBe(3);
-    expect(health?.details?.lastPollFailureSource).toBe("sdk-rpc");
-    expect(health?.details?.lastPollErrorKind).toBe("scope-denied");
+    expect(health?.status).toBe("ok");
+    expect(health?.details?.consecutivePollFailures).toBe(0);
+    expect(info).toHaveBeenCalledWith("Slack metric slack_human_loop_poll_completed", expect.objectContaining({ failed_companies: "0" }));
+  });
+
+  it("still attributes a refused config read in the job to SDK RPC, not REST drift", async () => {
+    const sdkHarness = boot();
+    await plugin.definition.setup(sdkHarness.ctx);
+    // Drops the cached config and credentials, so the next poll has to ask the host again.
+    sdkHarness.ctx.config.get = vi.fn(async () => { throw new Error("Missing or unknown invocation scope"); });
+    await expect(plugin.definition.onConfigChanged?.({ socketModeEnabled: false, defaultChannelId: "C0000000000" })).rejects.toThrow("Missing Slack bot token");
+
+    await expect(sdkHarness.runJob("human-loop-poll")).rejects.toThrow("invocation scope");
   });
 
   it("clears stale REST canary failures when config changes", async () => {

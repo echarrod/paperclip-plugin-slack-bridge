@@ -2,39 +2,21 @@ import type { PluginContext } from "@paperclipai/plugin-sdk";
 
 type SafeContext = Pick<PluginContext, "metrics" | "http" | "logger">;
 
-/** A metric is telemetry: the host refusing one must never abort a button click. */
-async function writeMetric(ctx: Pick<PluginContext, "metrics" | "logger">, ...args: Parameters<PluginContext["metrics"]["write"]>): Promise<void> {
-  try {
-    await ctx.metrics.write(...args);
-  } catch (error) {
-    ctx.logger.warn("Failed to write Slack metric", { metric: args[0], error: errorText(error) });
-  }
-}
-
 /**
- * The context Socket Mode handlers run with. They have no host invocation, so core refuses their
- * company-less calls whenever some other invocation happens to be in flight. Metrics are dropped
- * then; Slack requests go out directly, as the Paperclip API calls beside them already do.
+ * The context for code that runs outside any host invocation: the scheduled job and the Socket Mode
+ * handlers. While any invocation is active (15 minutes after every Paperclip event) core refuses, and
+ * logs, every call from there that names no configured company. So none is made: metrics become plugin
+ * log lines (verify-slack-bridge.sh in the hive repo greps them) and Slack requests go out directly.
  */
-export function socketSafeContext<T extends SafeContext>(ctx: T): T {
+export function outsideInvocationContext<T extends SafeContext>(ctx: T): T {
   return {
     ...ctx,
-    metrics: { ...ctx.metrics, write: (...args: Parameters<PluginContext["metrics"]["write"]>) => writeMetric(ctx, ...args) },
-    http: {
-      ...ctx.http,
-      fetch: async (url: string, init?: RequestInit) => {
-        try {
-          return await ctx.http.fetch(url, init);
-        } catch (error) {
-          // Refused before the request was made, so sending it again cannot double-post.
-          if (!/invocation scope/i.test(errorText(error))) throw error;
-          return fetch(url, init);
-        }
+    metrics: {
+      ...ctx.metrics,
+      write: async (name: string, value: number, tags?: Record<string, string>) => {
+        ctx.logger.info(`Slack metric ${name}`, { metric: name, value, ...tags });
       },
     },
+    http: { ...ctx.http, fetch: (url: string, init?: RequestInit) => fetch(url, init) },
   };
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
