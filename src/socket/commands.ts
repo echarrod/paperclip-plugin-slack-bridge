@@ -5,6 +5,7 @@ import { postMessage, respondToInteraction } from "../slack-api.js";
 import { parsePaperclipCommand, renderCommandResponse, type RuntimeCommandData, type RuntimeCommandResult, type RuntimeCompanySummary, type RuntimeIssueSummary, type RuntimeStatusSummary } from "../slack-control.js";
 import type { SlackNotificationsConfig } from "../types.js";
 import type { CommandContext, SocketContext } from "./types.js";
+import { isApprover, NOT_AN_APPROVER } from "./approvers.js";
 import { decodeSlackText, issuePath, looksLikeUuid, recordField, stringField, stripSlackMentions } from "./utils.js";
 
 export async function handleSlackEvent(
@@ -80,6 +81,10 @@ async function buildCommandMessage(
 
 async function collectCommandData(ctx: SocketContext, config: SlackNotificationsConfig, command: ReturnType<typeof parsePaperclipCommand>, commandContext: CommandContext): Promise<RuntimeCommandData> {
   const surface = commandSurface(commandContext);
+  if ((command.name === "create" || command.name === "wakeup") && !isApprover(config, commandContext.userId)) {
+    ctx.logger.warn("Refused a Slack command from someone who is not an approver", { command: command.name, userId: commandContext.userId });
+    return { [command.name]: { ok: false, title: "Not done", body: NOT_AN_APPROVER } };
+  }
   switch (command.name) {
     case "status": return { status: await collectRuntimeStatusSummary(ctx, config, surface) };
     case "companies": return { companies: await collectCompaniesSummary(ctx, config, surface) };

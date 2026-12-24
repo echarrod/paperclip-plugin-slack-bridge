@@ -10,6 +10,7 @@ export interface SlackNotificationsConfig {
   defaultChannelId: string;
   defaultCompanyId?: string;
   operatorUserId?: string;
+  approverUserIds?: string[];
   approvalsChannelId?: string;
   errorsChannelId?: string;
   runsChannelId?: string;

@@ -7,11 +7,12 @@ import { respondToInteraction } from "./slack-api.js";
 import { renderInteractionAck } from "./slack-control.js";
 import type { SlackNotificationsConfig } from "./types.js";
 import { approvalActionRoute, handleApprovalAction } from "./socket/approval-actions.js";
+import { isApprover, isDecisionAction, NOT_AN_APPROVER } from "./socket/approvers.js";
 import { handleSlackEvent, handleSlashCommand } from "./socket/commands.js";
 import { handleInteractionAnswerAction, handleInteractionConfirmationAction, handleInteractionSubmitAction } from "./socket/interaction-actions.js";
 import { firstAction, isDuplicateInteraction } from "./socket/slack-state.js";
 import type { SlackActionResponse, SlackActionResult, SocketContext, SocketEnvelope, SocketModeRuntime } from "./socket/types.js";
-import { stringField } from "./socket/utils.js";
+import { recordField, simpleMessage, stringField } from "./socket/utils.js";
 
 export type { SocketModeRuntime } from "./socket/types.js";
 
@@ -131,6 +132,14 @@ async function handleInteractive(
 
   if (QUIET_LINK_ACTION_IDS.has(actionId)) {
     await ctx.metrics.write("slack_socket_interaction_acknowledged", 1, { actionId, quiet: "true" });
+    return;
+  }
+
+  const userId = stringField(recordField(body.user)?.id);
+  if (isDecisionAction(actionId) && !isApprover(config, userId)) {
+    ctx.logger.warn("Refused a Slack action from someone who is not an approver", { actionId, userId });
+    await ctx.metrics.write("slack_socket_interaction_refused", 1, { actionId });
+    if (responseUrl) await respondToInteraction(ctx, responseUrl, simpleMessage("Not recorded", NOT_AN_APPROVER, config), { replaceOriginal: false, responseType: "ephemeral" });
     return;
   }
 

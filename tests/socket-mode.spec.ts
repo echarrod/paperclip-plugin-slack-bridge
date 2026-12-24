@@ -28,8 +28,12 @@ vi.mock("@slack/socket-mode", () => {
       socketMock.instances.push(this);
     }
 
+    // Slack names the person on every click and command. A case that says nothing about them is an approver's.
     on(eventName: string, handler: (envelope: unknown) => Promise<void>) {
-      this.handlers.set(eventName, handler);
+      this.handlers.set(eventName, (envelope) => {
+        const e = envelope as { body?: Record<string, unknown> };
+        return handler(e.body ? { ...e, body: { user: { id: "U1" }, user_id: "U1", ...e.body } } : e);
+      });
       return this;
     }
 
@@ -46,6 +50,7 @@ const config: SlackNotificationsConfig = {
   slackBotToken: "test-bot-token",
   slackAppToken: "test-app-token",
   defaultChannelId: "C0000000000",
+  approverUserIds: ["U1"],
 };
 
 const scopeDenied = new Error('Plugin "plugin-1" is not allowed to perform "companies.list": the worker referenced a missing, expired, or unknown invocation scope');
@@ -143,6 +148,67 @@ describe("Slack Socket Mode ingress", () => {
     expect(fetch).toHaveBeenCalledWith(`http://127.0.0.1:3100/api/approvals/approval-1/${route}`, expect.objectContaining({ method: "POST" }));
     expect((slackApiMock.respondToInteraction.mock.calls as unknown[][]).at(-1)?.[3]).toEqual(expect.objectContaining({ replaceOriginal: true }));
     expect(ctx.logger.error).not.toHaveBeenCalled();
+  });
+
+  describe("approver allow-list", () => {
+    const start = async (approverUserIds?: string[]) => {
+      const { startSlackSocketMode } = await import("../src/socket-mode.js");
+      const ctx = {
+        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+        http: { fetch: vi.fn() },
+        metrics: { write: vi.fn(async () => undefined) },
+        issues: { create: vi.fn(), requestWakeup: vi.fn(), list: vi.fn(async () => []), get: vi.fn() },
+        state: { get: vi.fn(async () => null), set: vi.fn(async () => undefined) },
+      } as any;
+      await startSlackSocketMode(ctx, { ...config, approverUserIds }, "test-bot-token", "test-app-token");
+      return ctx;
+    };
+    const click = (actionId: string, body: Record<string, unknown> = {}) => socketMock.instances[0].handlers.get("interactive")?.({
+      type: "interactive",
+      body: { response_url: "https://slack.example/response", trigger_id: `allow-${Math.random()}`, actions: [{ action_id: actionId, value: "approval-1" }], ...body },
+    });
+
+    it.each([
+      ACTION_IDS.approvalApprove, ACTION_IDS.approvalDeny, ACTION_IDS.approvalRequestRevision,
+      ACTION_IDS.interactionSubmit, ACTION_IDS.interactionAccept, ACTION_IDS.interactionReject,
+      ACTION_IDS.interactionRejectStart, ACTION_IDS.interactionRejectCancel, `${ACTION_IDS.interactionAnswerOption}.0`,
+    ])("refuses %s from someone not listed, privately, leaving the card alone", async (actionId) => {
+      await start(["U1"]);
+      await click(actionId, { user: { id: "U2" } });
+      expect(fetch).not.toHaveBeenCalled();
+      const call = (slackApiMock.respondToInteraction.mock.calls as unknown[][]).at(-1);
+      expect(JSON.stringify(call?.[2])).toContain("Only the named approvers can decide this");
+      expect(call?.[3]).toEqual({ replaceOriginal: false, responseType: "ephemeral" });
+    });
+
+    it.each([["missing", undefined], ["empty", []]])("refuses everyone when the list is %s", async (_name, ids) => {
+      await start(ids as string[] | undefined);
+      await click(ACTION_IDS.approvalApprove, { user: { id: "U1" } });
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses a click that names nobody", async () => {
+      await start(["U1"]);
+      await click(ACTION_IDS.approvalApprove, { user: undefined });
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses create and wakeup from someone not listed, and still answers status", async () => {
+      stubCompanies(protoCompanies);
+      const ctx = await start(["U1"]);
+      const run = (text: string) => socketMock.instances[0].handlers.get("slash_commands")?.({
+        type: "slash_commands", body: { text, user_id: "U2", channel_id: "C0000000000", response_url: "https://slack.example/r" },
+      });
+      const last = () => JSON.stringify((slackApiMock.respondToInteraction.mock.calls as unknown[][]).at(-1)?.[2]);
+      for (const text of ["create PRO a title", "wakeup PRO-1"]) {
+        await run(text);
+        expect(last()).toContain("Only the named approvers can decide this");
+      }
+      expect(ctx.issues.create).not.toHaveBeenCalled();
+      expect(ctx.issues.requestWakeup).not.toHaveBeenCalled();
+      await run("status");
+      expect(last()).not.toContain("named approvers");
+    });
   });
 
   it("logs a click Paperclip refuses, so the host check can see it", async () => {

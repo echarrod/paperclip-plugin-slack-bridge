@@ -28,6 +28,7 @@ function normalizeConfig(config: Record<string, unknown>): SlackNotificationsCon
     defaultChannelId: String(config.defaultChannelId ?? ""),
     defaultCompanyId: optionalString(config.defaultCompanyId),
     operatorUserId: optionalString(config.operatorUserId),
+    approverUserIds: Array.isArray(config.approverUserIds) ? config.approverUserIds.filter((id): id is string => typeof id === "string") : [],
     approvalsChannelId: optionalString(config.approvalsChannelId),
     errorsChannelId: optionalString(config.errorsChannelId),
     runsChannelId: optionalString(config.runsChannelId),

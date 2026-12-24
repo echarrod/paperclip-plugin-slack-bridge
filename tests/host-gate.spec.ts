@@ -41,7 +41,7 @@ describe("host invocation gate", () => {
 
     const harness = createTestHarness({
       manifest,
-      config: { socketModeEnabled: true, slackBotToken: "xoxb-test-fake", slackAppToken: "xapp-test-fake", defaultChannelId: "C0000000000" },
+      config: { socketModeEnabled: true, slackBotToken: "xoxb-test-fake", slackAppToken: "xapp-test-fake", defaultChannelId: "C0000000000", approverUserIds: ["U1"] },
     });
     await plugin.definition.setup(harness.ctx);
 
@@ -54,7 +54,7 @@ describe("host invocation gate", () => {
     await harness.runJob("human-loop-poll");
     await socketMock.handlers.get("interactive")?.({
       type: "interactive",
-      body: { response_url: "https://slack.example/response", trigger_id: "gate-1", actions: [{ action_id: ACTION_IDS.approvalApprove, value: "approval-1" }] },
+      body: { response_url: "https://slack.example/response", trigger_id: "gate-1", user: { id: "U1" }, actions: [{ action_id: ACTION_IDS.approvalApprove, value: "approval-1" }] },
     });
     await socketMock.handlers.get("slash_commands")?.({
       type: "slash_commands",

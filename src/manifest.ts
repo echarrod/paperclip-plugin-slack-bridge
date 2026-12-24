@@ -40,6 +40,7 @@ const manifest = {
       defaultChannelId: { type: "string", title: "Default Slack Channel ID" },
       defaultCompanyId: { type: "string", title: "Default Paperclip Company ID", description: "Optional company UUID to use when `/paperclip issues` has no company argument.", default: "" },
       operatorUserId: { type: "string", title: "Primary Slack Operator User ID", default: "" },
+      approverUserIds: { type: "array", items: { type: "string" }, title: "Slack user IDs that may decide", description: "Only these people's clicks and create/wakeup commands reach Paperclip. Empty: nobody's do.", default: [] },
       approvalsChannelId: { type: "string", title: "Approvals Channel ID", default: "" },
       errorsChannelId: { type: "string", title: "Errors Channel ID", default: "" },
       runsChannelId: { type: "string", title: "Run Updates Channel ID", default: "" },
